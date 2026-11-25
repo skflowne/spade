@@ -27,7 +27,7 @@ export type CanvasActions = {
   // Moves through the focus history, skipping nodes that can no longer be focused.
   goBack(): void
   goForward(): void
-  // The node the breadcrumb shows and keyboard navigation starts from, without moving the viewport.
+  // The node keyboard navigation starts from, without moving the viewport.
   setCurrentNode(nodeId: string): void
   togglePanel(panel: PanelId): void
   // Opens a side panel, optionally pointing at one of its entries (a node id).
@@ -58,7 +58,6 @@ export type CanvasNavigation = {
   panel: PanelId | null
   // The entry the open panel points at.
   panelHighlight: string | null
-  currentNodeId: string | null
   canGoBack: boolean
   canGoForward: boolean
 }

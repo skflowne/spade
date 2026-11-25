@@ -7,7 +7,7 @@ export type FocusMode = 'readable' | 'fit' | 'full-height'
 
 export type ZoomLimits = { minZoom: number; maxZoom: number }
 
-// Screen pixels along each edge that overlays (the breadcrumb, the minimap) cover.
+// Screen pixels along each edge that overlays (the minimap) cover.
 export type CoveredEdges = { top?: number; right?: number; bottom?: number; left?: number }
 
 // Screen pixels kept free around a focused node.

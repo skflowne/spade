@@ -1,6 +1,5 @@
 import type { ComponentType } from 'react'
 import type { PanelId } from './CanvasContext'
-import { FocusBar } from './navigation/FocusBar'
 import { CanvasMiniMap } from './overview/CanvasMiniMap'
 import { ActivityPanel } from './panels/ActivityPanel'
 import { ArchivedCount, ArchivedPanel } from './panels/ArchivedPanel'
@@ -27,4 +26,4 @@ export const canvasSidePanels: CanvasSidePanel[] = [
 ]
 
 // Rendered inside the React Flow element itself (e.g. <MiniMap />, <Panel />), after the background.
-export const canvasOverlays: ComponentType[] = [FocusBar, CanvasMiniMap]
+export const canvasOverlays: ComponentType[] = [CanvasMiniMap]

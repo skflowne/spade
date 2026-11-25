@@ -1460,7 +1460,6 @@ kbd {
 .search-result__icon,
 .activity-entry__icon,
 .archived-entry__icon,
-.breadcrumb__icon,
 .node-tree__icon {
   display: grid;
   flex: none;
@@ -1725,82 +1724,6 @@ kbd {
 .archived-entry__restore {
   min-height: 26px;
   padding: 0 var(--cr-space-4);
-}
-
-/* --- Focus bar (breadcrumb) --- */
-
-.react-flow__panel.focus-bar {
-  max-width: calc(100% - 32px);
-  margin: var(--cr-space-5);
-}
-
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-  padding: var(--cr-space-2);
-  overflow: hidden;
-  border: var(--cr-border);
-  border-radius: var(--cr-radius-control);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  box-shadow: var(--cr-shadow-1);
-  list-style: none;
-}
-
-.breadcrumb__item {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.breadcrumb__separator {
-  display: inline-flex;
-  padding: 0 var(--cr-space-1);
-  color: var(--faint);
-}
-
-.breadcrumb__segment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cr-space-3);
-  min-width: 0;
-  max-width: 200px;
-  height: 26px;
-  padding: 0 var(--cr-space-4);
-  border: 1px solid transparent;
-  border-radius: var(--cr-radius-compact);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--cr-text-sm);
-  cursor: pointer;
-}
-
-.breadcrumb__segment:hover {
-  border-color: var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-.breadcrumb__segment--current {
-  color: var(--text);
-  font-weight: 650;
-}
-
-.breadcrumb__segment--archived .breadcrumb__title {
-  color: var(--faint);
-  text-decoration: line-through;
-}
-
-.breadcrumb__icon {
-  width: 18px;
-  height: 18px;
-}
-
-.breadcrumb__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* --- Minimap --- */

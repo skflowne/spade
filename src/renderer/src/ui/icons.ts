@@ -50,7 +50,6 @@ export const icons = {
   child: ArrowDownIcon,
   referenceOut: ArrowRightIcon,
   referenceIn: ArrowLeftIcon,
-  pathSeparator: CaretRightIcon,
   search: MagnifyingGlassIcon,
 
   // Disclosure: a node, a conversation section

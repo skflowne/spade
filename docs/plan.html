@@ -522,7 +522,7 @@
 <ul>
 <li>Collapsing, hiding, archiving, or removing the active node returns input to the outer canvas.</li>
 <li>Escape that closes a dialog, popover, or menu does not deactivate the node behind it.</li>
-<li><code>Fit</code>, <code>Full height</code>, and every other focus move center within the canvas area left free by the breadcrumb bar and the minimap; <code>Fit all</code> frames the nodes in the area the minimap leaves free.</li>
+<li><code>Fit</code>, <code>Full height</code>, and every other focus move center within the canvas area the minimap leaves free; <code>Fit all</code> frames the nodes in the area the minimap leaves free.</li>
 <li>A node body that fails recovers when its record changes and offers <code>Retry</code>.</li>
 </ul>
 <h2 id="7-required-initial-entities">7. Required initial entities</h2>
@@ -661,7 +661,7 @@ const defaultConversationExpansion = {
 <li>When the natural slot is taken, the new node slides down in the same column to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
 <li>A new root goes 240 below the lowest existing content, left-aligned with the leftmost node.</li>
 <li>Archived nodes reserve no space.</li>
-<li>Centering a new node uses the canvas area left free by the breadcrumb bar and the minimap (§6).</li>
+<li>Centering a new node uses the canvas area the minimap leaves free (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>
 </ul>
 <h3 id="layout-implementation">Implementation constraint</h3>
@@ -765,7 +765,6 @@ const defaultConversationExpansion = {
 <li>Back/forward focus history</li>
 <li>Search nodes by title/type/status within a canvas</li>
 <li>Keyboard navigation between related nodes</li>
-<li>Breadcrumb or current-focus indicator</li>
 <li>Minimap overview with group colors, nested groups, and node-type icons</li>
 </ul>
 <h3 id="minimap-and-level-of-detail">Minimap and level of detail</h3>

@@ -56,12 +56,10 @@ async function seed(page: Page, title: string, options: { parent?: string; seed?
 }
 
 const toolbar = (page: Page): Locator => page.getByRole('toolbar', { name: 'Canvas' })
-const breadcrumb = (page: Page): Locator => page.getByRole('navigation', { name: 'Current focus' })
-const currentFocus = (page: Page): Locator => breadcrumb(page).locator('[aria-current="location"]')
 const sidePanel = (page: Page, name: string): Locator => page.getByRole('region', { name, exact: true })
 const searchInput = (page: Page): Locator => page.getByRole('combobox', { name: 'Search nodes' })
 
-// Centered in the canvas area the breadcrumb and the minimap leave free.
+// Centered in the canvas area the minimap leaves free.
 async function expectCentered(page: Page, title: string): Promise<void> {
   await expectCenteredInView(page, canvasNode(page, title))
 }
@@ -208,7 +206,6 @@ test('shows who changed what, attributing and marking an agent change made throu
     await page.getByRole('button', { name: 'Zoom to 100%' }).click()
     await entries.first().click()
     await expectCentered(page, 'Draft v2')
-    await expect(currentFocus(page)).toHaveText(/Draft v2/)
   } finally {
     await spade.app.close()
   }
@@ -239,7 +236,6 @@ test('searches by title, type and agent status with the keyboard, and opens the 
     await page.keyboard.press('Enter')
     await expect(canvasNode(page, 'Needle')).toBeVisible()
     await expectCentered(page, 'Needle')
-    await expect(breadcrumb(page)).toHaveText(/Root.*Branch.*Needle/)
     await expect(nodeHeader(page, 'Needle')).toBeFocused()
 
     // Type, and archived nodes left out.
@@ -262,7 +258,7 @@ test('searches by title, type and agent status with the keyboard, and opens the 
   }
 })
 
-test('focuses a node larger than the free canvas area clear of the minimap and the breadcrumb', async () => {
+test('focuses a node larger than the free canvas area clear of the minimap and the canvas edges', async () => {
   const spade = await launchWithProject()
   const { page } = spade
   try {
@@ -277,8 +273,8 @@ test('focuses a node larger than the free canvas area clear of the minimap and t
     await expectClearOfMinimap(page, node)
     await expectClearOfMinimap(page, node.locator('.react-flow__resize-control.bottom.right'))
     const header = (await nodeHeader(page, 'Large').boundingBox())!
-    const bar = (await breadcrumb(page).boundingBox())!
-    expect(header.y).toBeGreaterThan(bar.y + bar.height)
+    const pane = (await page.getByTestId('canvas').boundingBox())!
+    expect(header.y).toBeGreaterThan(pane.y)
 
     // Without the minimap, the node uses that room.
     const withMinimap = (await renderedViewport(page)).zoom
@@ -293,7 +289,7 @@ test('focuses a node larger than the free canvas area clear of the minimap and t
   }
 })
 
-test('moves back and forward through explicit focus moves, shown as the path from the root', async () => {
+test('moves back and forward through explicit focus moves', async () => {
   test.setTimeout(90_000)
   const spade = await launchWithProject()
   const { page } = spade
@@ -307,13 +303,11 @@ test('moves back and forward through explicit focus moves, shown as the path fro
 
     await searchInput(page).fill('Beta')
     await page.keyboard.press('Enter')
-    await expect(breadcrumb(page)).toHaveText(/Root.*Alpha.*Beta/)
-    await expect(currentFocus(page)).toHaveText(/Beta/)
+    await expectCentered(page, 'Beta')
 
-    // A breadcrumb segment is a focus move.
-    await breadcrumb(page).getByRole('button', { name: 'Root' }).click()
+    await searchInput(page).fill('Root')
+    await page.keyboard.press('Enter')
     await expectCentered(page, 'Root')
-    await expect(currentFocus(page)).toHaveText(/Root/)
 
     await searchInput(page).fill('Gamma')
     await page.keyboard.press('Enter')
@@ -402,9 +396,8 @@ test('follows edges from node chrome, steps between related nodes by keyboard, a
     await expect(nodeBody(page, 'First')).toHaveAttribute('data-active', 'true')
     await canvasNode(page, 'First').getByRole('button', { name: 'Collapse node' }).click()
     await expect(nodeBody(page, 'First')).toHaveCount(0)
-    await expect(currentFocus(page)).toHaveText(/First/)
     await page.keyboard.press('Alt+ArrowUp')
-    await expect(currentFocus(page)).toHaveText(/Root/)
+    await expectCentered(page, 'Root')
     await canvasNode(page, 'First').getByRole('button', { name: 'Expand node' }).click()
     await expect(nodeBody(page, 'First')).toHaveAttribute('data-active', 'false')
 
