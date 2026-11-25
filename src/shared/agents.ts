@@ -142,10 +142,41 @@ export type ConversationImage = {
   mimeType: string | null
 }
 
+// The size of a whole text, measured before CONVERSATION_FIELD_LIMIT truncates it. Paseo reports no tokens
+// per tool call, so they are estimated as characters ÷ 4 and always shown as approximate.
+export type TextSize = { lines: number; approxTokens: number }
+
+// What Paseo reports about one tool call besides its text. Each field is present only when Paseo reports it
+// for that kind of tool; the edit line counts are counted from the call's own diff.
+export type ToolCallFacts = {
+  // read: the window the agent asked for, in the provider's own terms.
+  offset?: number
+  limit?: number
+  // edit
+  linesAdded?: number
+  linesRemoved?: number
+  // shell
+  exitCode?: number
+  // search
+  files?: number
+  matches?: number
+  truncated?: boolean
+  // fetch
+  httpStatus?: number
+  httpStatusText?: string
+  bytes?: number
+  // sub-agent: the tool calls Paseo lists for it.
+  actions?: number
+  // search, fetch
+  durationMs?: number
+}
+
 type ConversationItemBase = {
   // Stable across re-reads within one timeline epoch.
   id: string
   timestamp: string
+  // The Paseo turn the item belongs to; absent when Paseo reports none.
+  turnId?: string
 }
 
 export type ConversationItem = ConversationItemBase &
@@ -179,6 +210,9 @@ export type ConversationItem = ConversationItemBase &
         // File the call read or edited, when known.
         path: string | null
         images: ConversationImage[]
+        // The whole output, or the whole diff for an edit; null when there is none.
+        size: TextSize | null
+        facts: ToolCallFacts
       }
     | { kind: 'todo'; items: Array<{ text: string; done: boolean }> }
     | { kind: 'error'; message: string }
@@ -200,6 +234,16 @@ export type AgentTimelineQuery = {
   limit?: number
 }
 
+// A turn Paseo reported completed (`turn_completed`) while SPADE watched the agent. Paseo keeps no per-turn
+// usage, so a turn that completed while SPADE was not watching has no record.
+export type AgentTurn = {
+  turnId: string
+  // Paseo's usage for that turn; null when it reported none.
+  usage: AgentUsage | null
+  // From Paseo's `turn_started` to its `turn_completed`; null when SPADE did not see the turn start.
+  durationMs: number | null
+}
+
 export type AgentTimelinePage = {
   nodeId: string
   // Changes when the daemon restarts or rewrites history; cursors and item ids from another epoch are void.
@@ -208,6 +252,8 @@ export type AgentTimelinePage = {
   items: ConversationItem[]
   // Null when there is nothing older.
   olderCursor: string | null
+  // The recorded turns among the items' turns.
+  turns: AgentTurn[]
 }
 
 // Bounded reference to a canvas node handed to an agent as context (plan §9).

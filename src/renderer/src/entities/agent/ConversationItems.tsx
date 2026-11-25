@@ -7,6 +7,8 @@ import type { NodeStatusTone } from '../types'
 import { useArtifacts } from './ArtifactLayer'
 import { AssistantMessage } from './AssistantMessage'
 import { useConversation } from './ConversationContext'
+import type { TurnSummary } from './conversationRows'
+import { toolCallFacts, turnFacts, type CostFact } from './costFacts'
 import { paneKindOf, type PaneKind } from './expansion'
 import { icons } from '../../ui/icons'
 
@@ -84,7 +86,7 @@ function firstLine(text: string): string {
 }
 
 // An expandable pane. Its initial state follows the expansion preference for its kind; toggling it never
-// changes the preference.
+// changes the preference. Without a summary, `extra` takes the header's width.
 function Pane({
   kind,
   label,
@@ -97,7 +99,7 @@ function Pane({
 }: {
   kind: PaneKind
   label: string
-  summary: ReactNode
+  summary: ReactNode | null
   status?: ReactNode
   extra?: ReactNode
   itemKind: ConversationItem['kind']
@@ -119,7 +121,7 @@ function Pane({
       <div className="agent-pane__header">
         <button
           type="button"
-          className="agent-pane__toggle"
+          className={summary === null ? 'agent-pane__toggle agent-pane__toggle--label' : 'agent-pane__toggle'}
           aria-expanded={expanded}
           aria-controls={bodyId}
           onClick={() => setToggled(!expanded)}
@@ -128,7 +130,7 @@ function Pane({
             {expanded ? <icons.expanded /> : <icons.collapsed />}
           </span>
           <span className="agent-pane__label">{label}</span>
-          <span className="agent-pane__summary">{summary}</span>
+          {summary === null ? null : <span className="agent-pane__summary">{summary}</span>}
         </button>
         {extra}
         {status}
@@ -172,6 +174,7 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
           <ArtifactChip artifact={pathArtifact(call.path)} text={call.path} onArtifact={onArtifact} />
         </span>
       ) : null}
+      <FactList className="agent-pane__facts" label="Tool call details" facts={toolCallFacts(call)} />
       {linkedSubagent ? (
         <button
           type="button"
@@ -191,7 +194,8 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
     <Pane
       kind={kind}
       label={TOOL_LABELS[call.toolKind]}
-      summary={<span className="mono">{call.toolKind === 'other' ? `${call.name} ${call.summary}` : call.summary || call.name}</span>}
+      // The path chip says what the summary would.
+      summary={call.path ? null : <span className="mono">{call.toolKind === 'other' ? `${call.name} ${call.summary}` : call.summary || call.name}</span>}
       status={<StatusBadge status={{ label: call.status, tone: TOOL_STATUS_TONE[call.status] }} />}
       extra={extra}
       itemKind="tool-call"
@@ -208,16 +212,16 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
     case 'shell':
       sections.push(
         <Output key="command" label="Command" text={call.input ?? call.summary} prefix="$ " />,
-        call.output ? <Output key="output" label="Output" text={call.output} /> : null
+        call.output ? <Output key="output" label="Output" text={call.output} lines={call.size?.lines} /> : null
       )
       break
     case 'read':
-      sections.push(call.output ? <Output key="content" label="Content" text={call.output} /> : null)
+      sections.push(call.output ? <Output key="content" label="Content" text={call.output} lines={call.size?.lines} /> : null)
       break
     case 'edit':
       sections.push(
         call.diff ? (
-          <BoundedText key="diff" className="agent-diff">
+          <BoundedText key="diff" className="agent-diff" lines={call.size?.lines}>
             <CodeBlock text={call.diff} language="diff" title={call.path} />
           </BoundedText>
         ) : (
@@ -248,16 +252,16 @@ function InputOutput({ call }: { call: ToolCall }): React.JSX.Element {
   return (
     <>
       {call.input ? <Output label="Input" text={call.input} /> : null}
-      {call.output ? <Output label="Output" text={call.output} /> : null}
+      {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} /> : null}
     </>
   )
 }
 
-function Output({ label, text, prefix = '' }: { label: string; text: string; prefix?: string }): React.JSX.Element {
+function Output({ label, text, prefix = '', lines }: { label: string; text: string; prefix?: string; lines?: number }): React.JSX.Element {
   return (
     <div className="agent-tool__section">
       <p className="agent-item__label">{label}</p>
-      <BoundedText className="agent-tool__output">
+      <BoundedText className="agent-tool__output" lines={lines}>
         {prefix}
         <LinkedText text={text} />
       </BoundedText>
@@ -265,23 +269,56 @@ function Output({ label, text, prefix = '' }: { label: string; text: string; pre
   )
 }
 
+// The finished turn's totals, under its last item.
+export function TurnFooter({ turn }: { turn: TurnSummary }): React.JSX.Element {
+  return (
+    <div className="agent-turn" data-testid="agent-turn" data-turn-id={turn.turnId}>
+      <FactList className="agent-turn__facts" label="Turn totals" facts={turnFacts(turn)} />
+    </div>
+  )
+}
+
+// Compact facts for sight, exact on hover; assistive technology reads the exact details instead.
+function FactList({ className, label, facts }: { className: string; label: string; facts: CostFact[] }): React.JSX.Element | null {
+  if (facts.length === 0) return null
+  const details = facts.map(({ detail }) => detail)
+  return (
+    <span className={`${className} mono`} role="group" aria-label={label} title={details.join('\n')}>
+      <span className="agent-facts__values" aria-hidden="true">
+        {facts.map((fact, index) => (
+          <span key={index} className={fact.tone ? `agent-fact agent-fact--${fact.tone}` : 'agent-fact'}>
+            {fact.text}
+          </span>
+        ))}
+      </span>
+      <span className="agent-facts__details">{details.join('. ')}</span>
+    </span>
+  )
+}
+
 const BOUNDED_HEIGHT = 240
 
-// Long content is clipped to a sensible height until the user asks for more; then it scrolls.
-function BoundedText({ className, children }: { className: string; children: ReactNode }): React.JSX.Element {
+// Long content is clipped to a sensible height until the user asks for more; then it scrolls. `lines` is
+// the whole text's line count when the shown text may be truncated.
+function BoundedText({ className, lines, children }: { className: string; lines?: number; children: ReactNode }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
+  const [hiddenLines, setHiddenLines] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
-    const measure = (): void => setOverflowing(element.scrollHeight > BOUNDED_HEIGHT + 8)
+    const measure = (): void => {
+      const over = element.scrollHeight > BOUNDED_HEIGHT + 8
+      setOverflowing(over)
+      if (over && !expanded) setHiddenLines(linesBelowEdge(element, lines))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     for (const child of Array.from(element.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [children])
+  }, [children, expanded, lines])
   const clipped = overflowing && !expanded
   return (
     <div className={`agent-bounded ${expanded ? 'agent-bounded--expanded' : ''} ${clipped ? 'agent-bounded--clipped' : ''}`}>
@@ -290,11 +327,48 @@ function BoundedText({ className, children }: { className: string; children: Rea
       </div>
       {overflowing ? (
         <button type="button" className="agent-bounded__toggle" onClick={() => setExpanded(!expanded)}>
-          {expanded ? 'Show less' : 'Show more'}
+          {expanded
+            ? 'Show less'
+            : hiddenLines === null
+              ? 'Show more'
+              : `Show ${hiddenLines.toLocaleString('en-US')} more ${hiddenLines === 1 ? 'line' : 'lines'}`}
         </button>
       ) : null}
     </div>
   )
+}
+
+// How many of the text's lines start below the clipped element's bottom edge; null when that cannot be told
+// (the text wraps one long line, or is not split into lines by newlines). Line ends are found by binary
+// search, since every line ends lower than the one before it.
+function linesBelowEdge(element: HTMLElement, total: number | undefined): number | null {
+  const edge = element.getBoundingClientRect().bottom
+  const breaks: Array<[Text, number]> = []
+  let endsWithBreak = false
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const text = node.data
+    for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) breaks.push([node, index])
+    if (text.length > 0) endsWithBreak = text.endsWith('\n')
+  }
+  const range = document.createRange()
+  const endsBelow = (index: number): boolean => {
+    const [node, offset] = breaks[index]
+    range.setStart(node, offset)
+    range.setEnd(node, offset + 1)
+    return range.getBoundingClientRect().bottom > edge
+  }
+  let low = 0
+  let high = breaks.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (endsBelow(middle)) high = middle
+    else low = middle + 1
+  }
+  // Line `low` (from 0) is the first to reach past the edge: it shows in part, and every later line is hidden.
+  const shown = low + 1
+  const hidden = (total ?? breaks.length + (endsWithBreak ? 0 : 1)) - shown
+  return hidden > 0 ? hidden : null
 }
 
 export function ItemImages({ images }: { images: readonly ConversationImage[] }): React.JSX.Element | null {

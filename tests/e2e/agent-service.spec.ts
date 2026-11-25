@@ -15,7 +15,7 @@ import {
 } from '../../src/main/paseo'
 import { AppDataStore, nodeFileOperations, type PersistenceFileOperations } from '../../src/main/persistence'
 import { buildAgentContext, formatAgentContext } from '../../src/shared/agentContext'
-import type { AgentProviderInfo, AgentRuntime, PaseoConnection, ProviderSubagentInfo } from '../../src/shared/agents'
+import type { AgentProviderInfo, AgentRuntime, ConversationItem, PaseoConnection, ProviderSubagentInfo } from '../../src/shared/agents'
 import { createBuiltinEntityRegistry } from '../../src/shared/builtinEntities'
 import { CanvasCommandError, type CanvasCommand } from '../../src/shared/commands'
 import type { Actor, Canvas, CanvasNode, Project } from '../../src/shared/domain'
@@ -40,6 +40,8 @@ class FakePaseo implements PaseoPort {
   onSpawn: ((agent: PaseoAgentSnapshot) => Promise<void> | void) | null = null
   // Runs inside listChildAgents after the listing is taken and before it is returned.
   onListedChildren: (() => Promise<void> | void) | null = null
+  // An agent's timeline when not the default one-message page.
+  readonly timelines = new Map<string, PaseoTimelinePage>()
   private current: PaseoConnection = { state: 'disconnected', url: 'ws://fake/ws', error: null }
   private readonly listeners = new Set<(event: PaseoAdapterEvent) => void>()
   private nextId = 1
@@ -179,7 +181,7 @@ class FakePaseo implements PaseoPort {
 
   async agentTimeline(agentId: string): Promise<PaseoTimelinePage> {
     this.require(`agentTimeline ${agentId}`)
-    return page(`agent ${agentId}`)
+    return this.timelines.get(agentId) ?? page(`agent ${agentId}`)
   }
 
   async listProviderSubagents(parentAgentId: string): Promise<ProviderSubagentListing> {
@@ -669,8 +671,10 @@ test('a shown agent’s runtime carries the usage Paseo reports, merges a comple
     expect(runtimeOf(session, project, nodeId)?.usage).toEqual(reported)
 
     // A completed turn's usage is merged into the last one, as Paseo merges it into `lastUsage`.
-    paseo.emit({ type: 'turn-usage', agentId: 'spawned-1', usage: { outputTokens: 4_000, totalCostUsd: 0.5 } })
-    paseo.emit({ type: 'turn-usage', agentId: 'stranger', usage: { outputTokens: 1 } })
+    paseo.emit({ type: 'turn-completed', agentId: 'spawned-1', turnId: null, usage: { outputTokens: 4_000, totalCostUsd: 0.5 }, durationMs: null })
+    paseo.emit({ type: 'turn-completed', agentId: 'stranger', turnId: null, usage: { outputTokens: 1 }, durationMs: null })
+    // A turn that reported no usage leaves the last one as it is.
+    paseo.emit({ type: 'turn-completed', agentId: 'spawned-1', turnId: 'turn-x', usage: null, durationMs: 10 })
     await session.service.whenIdle()
     expect(runtimeOf(session, project, nodeId)?.usage).toEqual({ ...reported, outputTokens: 4_000, totalCostUsd: 0.5 })
     expect(session.events.filter((event) => event.type === 'runtime' && event.runtime.agentId === 'stranger')).toEqual([])
@@ -1032,6 +1036,35 @@ test('timelines route to the agent or the provider sub-agent and growth is repor
     const note = await session.gateway.execute(project.id, { type: 'startTree', node: { entityType: 'note', config: { body: 'x' } } }, user)
     expect((await rejection(session.service.timeline(note.nodeId!))).code).toBe('not-an-agent')
     expect((await rejection(session.service.timeline('nope'))).code).toBe('unknown-node')
+  })
+})
+
+test('a completed turn’s usage and duration come with the items of that turn, and its node reads its conversation again', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const nodeId = await spawnRoot(session, project)
+    const item = (id: string, turnId?: string): ConversationItem => ({
+      id,
+      timestamp: OLD,
+      ...(turnId ? { turnId } : {}),
+      kind: 'assistant-message',
+      text: id,
+      images: []
+    })
+    paseo.timelines.set('spawned-1', { epoch: 'epoch-1', items: [item('a', 'turn-1'), item('b', 'turn-2'), item('c')], olderCursor: null })
+    expect((await session.service.timeline(nodeId)).turns).toEqual([])
+
+    const usage = { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.42 }
+    paseo.emit({ type: 'turn-completed', agentId: 'spawned-1', turnId: 'turn-1', usage, durationMs: 72_000 })
+    paseo.emit({ type: 'turn-completed', agentId: 'spawned-1', turnId: 'turn-9', usage: { outputTokens: 1 }, durationMs: null })
+    // Agents SPADE does not follow are not recorded.
+    paseo.emit({ type: 'turn-completed', agentId: 'stranger', turnId: 'turn-2', usage: { outputTokens: 2 }, durationMs: null })
+    await session.service.whenIdle()
+    await expect.poll(() => session.events.filter((event) => event.type === 'timeline' && event.nodeId === nodeId).length).toBe(1)
+
+    // Only the turns of the page's items.
+    expect((await session.service.timeline(nodeId)).turns).toEqual([{ turnId: 'turn-1', usage, durationMs: 72_000 }])
   })
 })
 

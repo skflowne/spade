@@ -826,10 +826,13 @@ test('reports which agent changed and how', async () => {
   driver.deliver('agent_update', { kind: 'upsert', agent: agentRecord('new-agent', { createdAt: new Date(Date.now() + 1000).toISOString(), status: 'running', lastUsage: { contextWindowUsedTokens: 5_000, contextWindowMaxTokens: 200_000 } }) })
   driver.deliver('agent_update', { kind: 'remove', agentId: 'old-agent' })
   driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'timeline', provider: 'claude', item: { type: 'reasoning', text: 'x' } }, timestamp: LONG_AGO, seq: 4, epoch: 'e' })
-  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_started', provider: 'claude' }, timestamp: LONG_AGO })
-  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_completed', provider: 'claude', usage: { outputTokens: 900, totalCostUsd: 0.25 } }, timestamp: LONG_AGO })
-  // A turn that reported no usage leaves the last one as it is.
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_started', provider: 'claude', turnId: 't-1' }, timestamp: '2026-01-01T00:00:00.000Z' })
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_completed', provider: 'claude', turnId: 't-1', usage: { outputTokens: 900, totalCostUsd: 0.25 } }, timestamp: '2026-01-01T00:01:12.500Z' })
+  // A turn whose start was not seen, without usage or a turn id.
   driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_completed', provider: 'claude' }, timestamp: LONG_AGO })
+  // A failed turn is forgotten: no completion follows it.
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_started', provider: 'claude', turnId: 't-2' }, timestamp: LONG_AGO })
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_failed', provider: 'claude', turnId: 't-2', error: 'x' }, timestamp: LONG_AGO })
   driver.deliver('agent.timeline.replacement', { agentId: 'old-agent', epoch: 'e2' })
   driver.deliver('agent_permission_request', { agentId: 'old-agent', request: { id: 'p', provider: 'claude', name: 'Bash', kind: 'tool' } })
   driver.deliver('agent_permission_resolved', { agentId: 'old-agent', requestId: 'p', resolution: { behavior: 'allow' } })
@@ -846,7 +849,8 @@ test('reports which agent changed and how', async () => {
     ['agent-updated', 'new-agent', false, null, 'running', { contextWindowUsedTokens: 5_000, contextWindowMaxTokens: 200_000 }],
     ['agent-removed', 'old-agent'],
     ['timeline', 'old-agent', false],
-    ['turn-usage', 'old-agent', { outputTokens: 900, totalCostUsd: 0.25 }],
+    ['turn-completed', 'old-agent', 't-1', { outputTokens: 900, totalCostUsd: 0.25 }, 72_500],
+    ['turn-completed', 'old-agent', null, null, null],
     ['timeline', 'old-agent', true],
     ['permissions', 'old-agent'],
     ['permissions', 'old-agent'],
@@ -857,7 +861,7 @@ test('reports which agent changed and how', async () => {
 
   await adapter.stop()
   driver.deliver('agent_update', { kind: 'remove', agentId: 'new-agent' })
-  expect(changes()).toHaveLength(12)
+  expect(changes()).toHaveLength(13)
 })
 
 test('observes exactly the requested timelines and replaces the set when it changes', async () => {

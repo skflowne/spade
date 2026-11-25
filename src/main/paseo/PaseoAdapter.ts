@@ -76,7 +76,7 @@ export type SpawnAgentInput = {
   background?: boolean
 }
 
-export type PaseoTimelinePage = Omit<AgentTimelinePage, 'nodeId'>
+export type PaseoTimelinePage = Omit<AgentTimelinePage, 'nodeId' | 'turns'>
 
 export type ProviderSubagentListing =
   | { observable: true; subagents: ProviderSubagentInfo[] }
@@ -91,9 +91,10 @@ export type PaseoAdapterEvent =
   | { type: 'agent-removed'; agentId: string }
   // Only for agents passed to `watchTimelines`. `reset` means earlier items and cursors are void.
   | { type: 'timeline'; agentId: string; reset: boolean }
-  // A completed turn's usage, only for agents passed to `watchTimelines`. Paseo merges it into the agent's
+  // A completed turn, only for agents passed to `watchTimelines`. Paseo merges its usage into the agent's
   // `lastUsage`; it does not always send an agent update after (an autonomous turn of an idle agent).
-  | { type: 'turn-usage'; agentId: string; usage: AgentUsage }
+  // `durationMs` is null unless this adapter saw the turn start.
+  | { type: 'turn-completed'; agentId: string; turnId: string | null; usage: AgentUsage | null; durationMs: number | null }
   | { type: 'permissions'; agentId: string }
   | { type: 'provider-subagents'; parentAgentId: string; subagentId: string }
   | { type: 'provider-subagent-timeline'; parentAgentId: string; subagentId: string }
@@ -110,6 +111,7 @@ export const PASEO_CLIENT_APP_VERSION = '0.17.0'
 const CLIENT_ID = 'spade-desktop'
 const LIST_PAGE_LIMIT = 200
 const DENY_MESSAGE = 'Denied in SPADE.'
+const OPEN_TURN_LIMIT = 1_000
 const OBSERVED_EVENTS = [
   'agent_permission_request',
   'agent_permission_resolved',
@@ -147,6 +149,8 @@ export class PaseoAdapter {
   private requestedTimelineIds: string[] = []
   private timelineQueue: Promise<void> = Promise.resolve()
   private readonly seenAgentIds = new Set<string>()
+  // When each running turn started, by agent and turn; bounded, oldest first.
+  private readonly turnStarts = new Map<string, number>()
   private requestedUrl: string | null = null
   private reconnecting: Promise<void> = Promise.resolve()
 
@@ -198,10 +202,21 @@ export class PaseoAdapter {
       driver.on('agent_stream', ({ payload }) => {
         const { agentId, event } = payload
         if (event.type === 'timeline') this.emit({ type: 'timeline', agentId, reset: false })
-        else if (event.type === 'turn_completed') {
+        else if (event.type === 'turn_started' && event.turnId) {
+          const startedAt = Date.parse(payload.timestamp)
+          if (Number.isFinite(startedAt)) this.turnStarts.set(turnKey(agentId, event.turnId), startedAt)
+          // A turn whose end never arrives (the agent was removed) must not be kept forever.
+          if (this.turnStarts.size > OPEN_TURN_LIMIT) this.turnStarts.delete(this.turnStarts.keys().next().value!)
+        } else if (event.type === 'turn_failed' || event.type === 'turn_canceled') {
+          if (event.turnId) this.turnStarts.delete(turnKey(agentId, event.turnId))
+        } else if (event.type === 'turn_completed') {
+          const turnId = event.turnId || null
+          const startedAt = turnId === null ? undefined : this.turnStarts.get(turnKey(agentId, turnId))
+          if (turnId !== null) this.turnStarts.delete(turnKey(agentId, turnId))
+          const completedAt = Date.parse(payload.timestamp)
+          const durationMs = startedAt !== undefined && completedAt >= startedAt ? completedAt - startedAt : null
           // Paseo's `usage_updated` never reaches clients as a stream event: it arrives as an agent update.
-          const usage = toAgentUsage(event.usage)
-          if (usage) this.emit({ type: 'turn-usage', agentId, usage })
+          this.emit({ type: 'turn-completed', agentId, turnId, usage: toAgentUsage(event.usage), durationMs })
         }
       }),
       driver.on('agent.timeline.replacement', ({ payload }) => {
@@ -245,6 +260,7 @@ export class PaseoAdapter {
     this.observations = []
     this.timeline = { ids: [], observation: null }
     this.seenAgentIds.clear()
+    this.turnStarts.clear()
     this.finishStart()
     await Promise.allSettled(observations.map((observation) => observation.release()))
     await driver.close()
@@ -542,7 +558,11 @@ export class PaseoAdapter {
   }
 }
 
-type TimelineEntry = { item: unknown; timestamp: string; seqStart: number; seqEnd?: number }
+type TimelineEntry = { item: unknown; timestamp: string; seqStart: number; seqEnd?: number; turnId?: string }
+
+function turnKey(agentId: string, turnId: string): string {
+  return `${agentId}\u0000${turnId}`
+}
 
 // Keeps the newest `limit` rows; the daemon's projection can return a few more than asked.
 function toTimelinePage(

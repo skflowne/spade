@@ -18,7 +18,7 @@ import {
 } from '../../src/renderer/src/entities/agent/conversationState'
 import { createAnswerSubmitter, formatSubmission } from '../../src/renderer/src/entities/agent/submission'
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
-import type { AgentProviderInfo, AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
+import type { AgentProviderInfo, AgentRuntime, AgentTurn, ChildAgentInfo } from '../../src/shared/agents'
 import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
 import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
@@ -46,12 +46,14 @@ function tool(id: string, toolKind: Extract<ConversationItem, { kind: 'tool-call
     error: null,
     diff,
     path: null,
-    images: []
+    images: [],
+    size: null,
+    facts: {}
   }
 }
 
-function page(epoch: string | null, items: ConversationItem[], olderCursor: string | null = null) {
-  return { epoch, items, olderCursor }
+function page(epoch: string | null, items: ConversationItem[], olderCursor: string | null = null, turns: AgentTurn[] = []) {
+  return { epoch, items, olderCursor, turns }
 }
 
 const ids = (state: TimelineState | null): string[] => state?.items.map((item) => item.id) ?? []
@@ -749,10 +751,10 @@ test.describe('remembered conversation state', () => {
   test('outlives the mounted view, keeps the last answer it saw, and is dropped with its node', () => {
     const state = conversationState('node-remembered')
     expect(state.stale).toBe(true)
-    state.setTimeline({ epoch: 'e1', items: [message('a', 'The answer'), tool('t', 'shell')], olderCursor: null })
+    state.setTimeline({ epoch: 'e1', items: [message('a', 'The answer'), tool('t', 'shell')], olderCursor: null, turns: {} })
     expect(state.stale).toBe(false)
     // A newer window without assistant text keeps the last answer known.
-    state.setTimeline({ epoch: 'e1', items: [tool('u', 'read')], olderCursor: 'c1' })
+    state.setTimeline({ epoch: 'e1', items: [tool('u', 'read')], olderCursor: 'c1', turns: {} })
     expect(lastAssistantExcerpt(state.lastAnswer ? [state.lastAnswer] : [], 100)).toBe('The answer')
     state.draft = 'unsent'
     expect(conversationState('node-remembered')).toBe(state)
@@ -783,7 +785,9 @@ test.describe('conversation layers', () => {
   const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null })
   const error = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'error', message: id })
   const shape = (items: ConversationItem[]) =>
-    conversationRows(items).map((row) => (row.kind === 'item' ? row.item.id : { steps: row.id, items: row.items.map((item) => item.id) }))
+    conversationRows(items).map((row) =>
+      row.kind === 'item' ? row.item.id : row.kind === 'turn' ? { turn: row.turn.turnId } : { steps: row.id, items: row.items.map((item) => item.id) }
+    )
 
   test('each uninterrupted run of tool calls, thinking, and task lists is one group keyed by its first step', () => {
     expect(

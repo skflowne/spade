@@ -8,7 +8,8 @@ import { SPADE_HOST_EVENTS, type PathKind } from '../../src/shared/ipc'
 // UI specs use for the native folder picker. No production code knows about it.
 
 type Reply = { ok: true; [key: string]: unknown } | { ok: false; error: { code: string; message: string } }
-type ScriptedPage = Omit<AgentTimelinePage, 'nodeId'>
+// `turns` defaults to none.
+type ScriptedPage = Omit<AgentTimelinePage, 'nodeId' | 'turns'> & Partial<Pick<AgentTimelinePage, 'turns'>>
 
 export type AgentCall = { method: string; args: unknown[] }
 export type ShellCall = { method: 'showItemInFolder' | 'openPath' | 'openExternal'; target: string }
@@ -61,7 +62,7 @@ export async function installAgentScript(app: ElectronApplication): Promise<void
       handle('agents.getTimeline', (nodeId, query) => {
         const before = (query as { before?: string } | undefined)?.before
         const page = before ? script.older[nodeId as string]?.[before] : (script.newest[nodeId as string] ?? script.newest['*'])
-        return page ? { ok: true, page: { nodeId, ...page } } : unreachable
+        return page ? { ok: true, page: { nodeId, turns: [], ...page } } : unreachable
       })
       for (const method of [
         'agents.prompt',
@@ -274,6 +275,8 @@ export const items = {
     diff: null,
     path: null,
     images: [],
+    size: null,
+    facts: {},
     ...fields
   }),
   todo: (id: string, entries: Array<{ text: string; done: boolean }>): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: entries }),
