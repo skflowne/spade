@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ImageConfig } from '@shared/builtinEntities'
+import type { Size } from '@shared/domain'
+import { fitImageNodeSize, nativeImageNodeSize } from '@shared/imageSizing'
 import type { ImageInfo } from '@shared/ipc'
 import { isSamePath, resolveProjectPath } from '@shared/paths'
 import { nodeHeader } from '../../canvas/nodeFocus'
 import type { EntityBodyProps, NodeStatus } from '../types'
 import { ImageLightbox } from './ImageLightbox'
-import { copyImagePath, registerImageBody, revealImage } from './imageRequests'
+import { ImageZoomControls } from './ImageZoomControls'
+import { copyImagePath, registerImageBody, revealImage, takePendingSizing, type ImageNodeSizing } from './imageRequests'
+import { useImageView } from './useImageView'
 import './image.css'
 
 type Problem = { code: string; message: string }
@@ -43,6 +47,10 @@ export function ImageBody({ node, config, project, active, detail, host }: Entit
   const [problem, setProblem] = useState<Problem | null>(null)
   // Open, with the control that opened it (null from the node menu, whose entry is gone by then).
   const [fullSize, setFullSize] = useState<{ opener: HTMLElement | null } | null>(null)
+  // The size the image decoded at, for images whose description has none (an SVG without width and height).
+  const [decoded, setDecoded] = useState<Size | null>(null)
+  const [sizing, setSizing] = useState<ImageNodeSizing | null>(() => takePendingSizing(node.id))
+  const frameRef = useRef<HTMLDivElement>(null)
   const sequence = useRef(0)
   const latestSource = useRef(source)
   latestSource.current = source
@@ -88,17 +96,52 @@ export function ImageBody({ node, config, project, active, detail, host }: Entit
     wasActive.current = active
   }, [active, describe])
 
+  const shown = image && !problem ? image : null
+  const size: Size | null =
+    shown && shown.width !== null && shown.height !== null ? { width: shown.width, height: shown.height } : shown ? decoded : null
+  const viewer = useImageView(size, active)
+
   const unavailable = fullSizeUnavailable(image, problem, path !== null)
   useEffect(
     () =>
       registerImageBody(node.id, {
         reload: () => void describe(),
         openFullSize: () => setFullSize({ opener: null }),
+        sizeNode: setSizing,
         fullSizeUnavailable: unavailable
       }),
     [node.id, describe, unavailable]
   )
   const notify = (message: string): void => host.notify(message)
+
+  // Resizes the node once the image and its view are known: one resizeNode command, then the matching view.
+  const ready = size !== null && viewer.percent !== null
+  const { fit, actualSize } = viewer
+  useEffect(() => {
+    if (sizing === null) return
+    if (problem) {
+      setSizing(null)
+      host.notify(`Could not resize the node: ${unavailable ?? 'the image cannot be shown'}.`)
+      return
+    }
+    if (!ready || !size) return
+    setSizing(null)
+    const frame = frameRef.current
+    // The node wrapper's element: its size is the node's, chrome included.
+    const nodeElement = frame?.closest<HTMLElement>('[data-node-id]')
+    if (!frame || !nodeElement) return
+    const chrome = { width: nodeElement.offsetWidth - frame.offsetWidth, height: nodeElement.offsetHeight - frame.offsetHeight }
+    const next = sizing === 'image' ? nativeImageNodeSize(size, chrome) : fitImageNodeSize(size)
+    if (!next) {
+      host.notify('Could not resize the node: the image has no usable size.')
+      return
+    }
+    void host.execute({ type: 'resizeNode', nodeId: node.id, size: next }).then((response) => {
+      if (!response.ok) return
+      if (sizing === 'image') actualSize()
+      else fit()
+    })
+  }, [sizing, ready, problem, unavailable, host, node.id, fit, actualSize])
 
   const status = statusOf(image, problem)
   const statusKey = status ? `${status.label}|${status.tone}|${status.description}` : ''
@@ -112,20 +155,33 @@ export function ImageBody({ node, config, project, active, detail, host }: Entit
   const location = path ?? `SPADE asset ${source.kind === 'asset' ? source.assetId : ''}`
   return (
     <figure className="image-node" data-testid="image-node">
-      <div className="image-node__frame">
-        {image && !problem ? (
-          <img
-            className="image-node__image"
-            data-testid="image-view"
-            src={image.url}
-            alt={alt}
-            width={image.width ?? undefined}
-            height={image.height ?? undefined}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => setProblem({ code: 'image-unreadable', message: 'The file could not be decoded as an image.' })}
-          />
+      <div className="image-node__frame" ref={frameRef}>
+        {shown ? (
+          <div
+            ref={viewer.stageRef}
+            className={['image-stage', active ? 'image-stage--interactive' : '', viewer.panning ? 'image-stage--panning' : ''].filter(Boolean).join(' ')}
+            data-testid="image-stage"
+            role="group"
+            aria-label="Image view"
+            tabIndex={active ? 0 : -1}
+            onPointerDown={viewer.onPointerDown}
+            onKeyDown={viewer.onKeyDown}
+          >
+            <img
+              className={viewer.imageStyle ? 'image-stage__image image-stage__image--placed' : 'image-stage__image'}
+              style={viewer.imageStyle}
+              data-testid="image-view"
+              src={shown.url}
+              alt={alt}
+              width={shown.width ?? undefined}
+              height={shown.height ?? undefined}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onLoad={(event) => setDecoded({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+              onError={() => setProblem({ code: 'image-unreadable', message: 'The file could not be decoded as an image.' })}
+            />
+          </div>
         ) : null}
         {problem?.code === NETWORK ? (
           <div className="image-node__problem" role="status" data-testid="image-network">
@@ -182,17 +238,23 @@ export function ImageBody({ node, config, project, active, detail, host }: Entit
             </button>
           </div>
         ) : null}
+        {active && detail === 'full' && shown ? (
+          <div className="image-node__toolbar image-node__toolbar--zoom" role="toolbar" aria-label="Zoom">
+            <ImageZoomControls viewer={viewer} buttonClassName="cr-button cr-button--ghost image-node__action" />
+          </div>
+        ) : null}
       </div>
       {config.caption ? (
         <figcaption className="image-node__caption" title={config.caption}>
           {config.caption}
         </figcaption>
       ) : null}
-      {fullSize && image && !problem ? (
+      {fullSize && shown ? (
         <ImageLightbox
           title={node.title}
           alt={alt}
-          image={image}
+          image={shown}
+          size={size}
           onClose={() => setFullSize(null)}
           returnFocusTo={() => (fullSize.opener?.isConnected ? fullSize.opener : nodeHeader(node.id))}
         />

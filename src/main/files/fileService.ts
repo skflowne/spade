@@ -26,7 +26,7 @@ import type { FileServiceHost } from './host'
 import { probeImageFile } from './imageFile'
 import { imageTypeOfPath, type ImageDimensions } from './imageFormat'
 import { buildImageUrl, createImageRequestHandler } from './imageProtocol'
-import { fitImageNodeSize } from './imageSizing'
+import { fitImageNodeSize } from '../../shared/imageSizing'
 import { ImageWatcher, type ImageWatcherOptions } from './imageWatcher'
 import { installWebviewPolicy, parseWebUrl } from './webviewPolicy'
 
