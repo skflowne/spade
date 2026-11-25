@@ -213,7 +213,7 @@
 <li>Structure is a forest of <code>child</code> edges; a branch is a derived view of one node and its descendants. One generic tree mechanic in <code>src/shared/tree.ts</code> serves every node type, including agents and sub-agents.</li>
 <li>Agents read the graph, and change it when the user asks, through the same commands as the user, via the <code>spade</code> CLI taught by a skill, not MCP. When an agent names no target, a spawned node becomes a child of the agent's own node, or of its nearest expanded owner's node while it is collapsed.</li>
 <li>Automatic placement of new nodes is one pure shared function that never overlaps nodes and never moves existing nodes.</li>
-<li>Node chrome and inactive node bodies keep canvas pan and zoom; a body captures wheel and pointer input only after the user activates it, until Escape, a click elsewhere, or the node is collapsed, hidden, archived, or removed.</li>
+<li>Node chrome and inactive node bodies keep canvas pan and zoom; a body captures wheel and pointer input only after the user activates it, until Escape, a click elsewhere, or the node is collapsed, hidden, archived, or removed. The wrapper marks an active body <code>nodrag nowheel nopan</code>, so React Flow ignores the wheel, pinch, and drags there; an image body then zooms and pans its image.</li>
 <li><strong>Planned (B6):</strong> a shared Group container that owns child bounds, nesting, movement, navigation gutters, and <code>Fit</code> / <code>Full height</code> for groups within one canvas. Group membership will be explicit; overlapping a group never changes it. There is no Project container and groups never separate projects.</li>
 </ul>
 
@@ -414,7 +414,7 @@
 <tbody>
 <tr><td><code>note</code></td><td><code>{ body }</code>; 320×200</td><td>None; the node has no resource</td><td>Editable text</td></tr>
 <tr><td><code>agent</code></td><td><code>{ provider, model, mode, prompt }</code>; 640×720, collapsed 320×96</td><td>The agent service spawns the Paseo agent in the project root, and archives it again if the creation command fails; <code>paseo · agent</code></td><td>Conversation, composer with context selection, mode, permissions, artifacts; the <code>Agents</code> drawer lists Paseo children and provider sub-agents</td></tr>
-<tr><td><code>image</code></td><td><code>{ source: path | asset, caption? }</code>; 560×420 until the image is measured</td><td>The file service resolves the path and fits the size to the image; no resource reference, the config is the source of truth</td><td>Image with reload, reveal, copy path, and full-size view</td></tr>
+<tr><td><code>image</code></td><td><code>{ source: path | asset, caption? }</code>; 560×420 until the image is measured</td><td>The file service resolves the path and fits the size to the image; no resource reference, the config is the source of truth</td><td>Image with zoom and pan, <code>Fit</code> and <code>1:1</code>, reload, reveal, copy path, a full-size view with the same zoom, and node actions that resize the node to the image or back to fit through <code>resizeNode</code></td></tr>
 <tr><td><code>webpage</code></td><td><code>{ url }</code>, http or https; 960×640</td><td>The file service normalizes the URL; no resource reference, the config is the source of truth</td><td>Guest <code>&lt;webview&gt;</code> with address bar and navigation</td></tr>
 </tbody>
 </table>

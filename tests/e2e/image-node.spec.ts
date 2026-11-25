@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { PREVIEW_ZOOM_THRESHOLD } from '../../src/renderer/src/canvas/model/levelOfDetail'
+import { IMAGE_NODE_NATIVE_MAX_FRAME } from '../../src/shared/imageSizing'
 import type { ImageInfo } from '../../src/shared/ipc'
 import {
   canvasNode,
@@ -15,6 +16,8 @@ import {
   openProjectFromSidebar,
   pickNext,
   readCanvas,
+  recordCanvasCommands,
+  recordedCanvasCommands,
   renderedViewport,
   scratchDirectory,
   type Spade
@@ -159,14 +162,21 @@ test('an image node shows a picked file, follows it on disk, and keeps its tree 
   await nodeMenu(page, 'shot.png', 'Reveal in Explorer')
   await expect.poll(() => reveals(app)).toEqual([file])
 
-  // Full size opens a lightbox at the image's natural size; Escape closes it.
+  // Full size opens a lightbox that fits the image, shows it at 1:1, and zooms with the wheel; Escape closes it.
   await nodeMenu(page, 'shot.png', 'Open full size')
   const lightbox = page.getByRole('dialog', { name: 'shot.png' })
   await expect(lightbox).toBeVisible()
-  await lightbox.getByRole('button', { name: 'Actual size' }).click()
-  await expect
-    .poll(() => lightbox.getByRole('img').evaluate((image: HTMLImageElement) => image.getBoundingClientRect().width))
-    .toBe(200)
+  const lightboxWidth = (): Promise<number> =>
+    lightbox.getByRole('img').evaluate((image: HTMLImageElement) => image.getBoundingClientRect().width)
+  await lightbox.getByRole('button', { name: '1:1', exact: true }).click()
+  await expect.poll(lightboxWidth).toBe(200)
+  await expect(lightbox.getByTestId('image-zoom')).toHaveText('100%')
+  const stage = (await lightbox.getByRole('group', { name: 'Image view' }).boundingBox())!
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2)
+  await page.mouse.wheel(0, -300)
+  await expect.poll(lightboxWidth).toBeGreaterThan(200)
+  await lightbox.getByRole('button', { name: 'Fit', exact: true }).click()
+  await expect(lightbox.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.keyboard.press('Escape')
   await expect(lightbox).toBeHidden()
   // Opened from the node menu, whose entry is gone: focus returns to the node.
@@ -324,6 +334,145 @@ test('at the preview level an image node keeps its image and offers no controls'
   }
   await expect(canvasNode(page, 'wide.png').getByTestId('image-view')).toBeVisible()
   expect(await shownSize(page, 'wide.png')).toMatchObject({ width: 320, height: 160 })
+  await app.close()
+})
+
+// The image's on-screen box.
+async function imageBox(page: Page, title: string): Promise<{ x: number; y: number; width: number; height: number }> {
+  return canvasNode(page, title)
+    .getByTestId('image-view')
+    .evaluate((image: HTMLImageElement) => {
+      const rect = image.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    })
+}
+
+// The image pixel under a screen point.
+function imagePixelAt(box: { x: number; y: number; width: number }, naturalWidth: number, point: { x: number; y: number }): { x: number; y: number } {
+  const scale = box.width / naturalWidth
+  return { x: (point.x - box.x) / scale, y: (point.y - box.y) / scale }
+}
+
+test('the wheel zooms the canvas over an inactive image node, and the image around the cursor once it is active', async () => {
+  const project = await scratchDirectory(scratch, 'project')
+  await writeFile(join(project, 'map.png'), png(800, 400, [20, 120, 60]))
+  const { app, page } = await launchWithProject(await scratchDirectory(scratch, 'user-data'), project)
+  const created = await execute(page, {
+    type: 'startTree',
+    node: { entityType: 'image', config: { source: { kind: 'path', path: 'map.png' } }, title: 'map.png', position: { x: 0, y: 0 } }
+  })
+  expect(created.ok).toBe(true)
+  await expectShown(page, 'map.png', 800, 400)
+
+  // Inactive: the wheel belongs to the canvas.
+  const body = nodeBody(page, 'map.png')
+  const bodyBox = (await body.boundingBox())!
+  const before = await renderedViewport(page)
+  await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2)
+  await page.mouse.wheel(0, -200)
+  await expect.poll(async () => (await renderedViewport(page)).zoom).not.toBe(before.zoom)
+
+  // Active: the wheel and a pinch zoom the image around the cursor, and the canvas stays where it is.
+  await body.click()
+  const zoom = canvasNode(page, 'map.png').getByRole('toolbar', { name: 'Zoom', exact: true })
+  await expect(zoom).toBeVisible()
+  await expect(zoom.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const fitted = (await zoom.getByTestId('image-zoom').textContent())!
+  const canvasBefore = await renderedViewport(page)
+  const stage = (await canvasNode(page, 'map.png').getByTestId('image-stage').boundingBox())!
+  const cursor = { x: stage.x + stage.width * 0.3, y: stage.y + stage.height * 0.4 }
+  const pixelBefore = imagePixelAt(await imageBox(page, 'map.png'), 800, cursor)
+  await page.mouse.move(cursor.x, cursor.y)
+  // Enough to make the image wider than the node, so no axis is centered.
+  await page.mouse.wheel(0, -600)
+  await expect(zoom.getByTestId('image-zoom')).not.toHaveText(fitted)
+  const pixelAfter = imagePixelAt(await imageBox(page, 'map.png'), 800, cursor)
+  // Within one image pixel: the screen rounds the transformed box.
+  expect(Math.abs(pixelAfter.x - pixelBefore.x)).toBeLessThan(1)
+  expect(Math.abs(pixelAfter.y - pixelBefore.y)).toBeLessThan(1)
+  const wheeled = (await imageBox(page, 'map.png')).width
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -20)
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await imageBox(page, 'map.png')).width).toBeGreaterThan(wheeled)
+  expect(await renderedViewport(page)).toEqual(canvasBefore)
+
+  // Dragging pans the image, not the canvas or the node.
+  const position = (await readCanvas(page)).nodes.find((node) => node.title === 'map.png')!.position
+  const boxBefore = await imageBox(page, 'map.png')
+  await page.mouse.move(cursor.x, cursor.y)
+  await page.mouse.down()
+  await page.mouse.move(cursor.x + 40, cursor.y + 20, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await imageBox(page, 'map.png')).x).toBeCloseTo(boxBefore.x + 40, 0)
+  expect((await imageBox(page, 'map.png')).y).toBeCloseTo(boxBefore.y + 20, 0)
+  expect(await renderedViewport(page)).toEqual(canvasBefore)
+  expect((await readCanvas(page)).nodes.find((node) => node.title === 'map.png')!.position).toEqual(position)
+
+  // 1:1 shows one image pixel per canvas unit; Fit shows the whole image again.
+  await zoom.getByRole('button', { name: '1:1', exact: true }).click()
+  await expect(zoom.getByTestId('image-zoom')).toHaveText('100%')
+  expect((await imageBox(page, 'map.png')).width).toBeCloseTo(800 * canvasBefore.zoom, 0)
+  await zoom.getByRole('button', { name: 'Fit', exact: true }).click()
+  await expect(zoom.getByTestId('image-zoom')).toHaveText(fitted)
+  await app.close()
+})
+
+test('a collapsed image node opens at native size in one action, pans there, and resizes back to fit', async () => {
+  const project = await scratchDirectory(scratch, 'project')
+  // Larger than the native-size limit on both axes, so the node shows part of it at 1:1.
+  const natural = { width: IMAGE_NODE_NATIVE_MAX_FRAME.width + 200, height: IMAGE_NODE_NATIVE_MAX_FRAME.height + 100 }
+  await writeFile(join(project, 'poster.png'), png(natural.width, natural.height, [90, 30, 160]))
+  const { app, page } = await launchWithProject(await scratchDirectory(scratch, 'user-data'), project)
+  const created = await execute(page, {
+    type: 'startTree',
+    node: { entityType: 'image', config: { source: { kind: 'path', path: 'poster.png' } }, title: 'poster.png', position: { x: 0, y: 0 } }
+  })
+  if (!created.ok) throw new Error(created.error.message)
+  const nodeId = created.nodeId!
+  expect((await execute(page, { type: 'collapseNode', nodeId })).ok).toBe(true)
+  await expect(nodeBody(page, 'poster.png')).toHaveCount(0)
+  await recordCanvasCommands(app)
+
+  await nodeMenu(page, 'poster.png', 'Resize to image (1:1)')
+  // The image area is exactly the limit, in canvas units.
+  const frameSize = (): Promise<{ width: number; height: number }> =>
+    canvasNode(page, 'poster.png')
+      .getByTestId('image-stage')
+      .evaluate((stage: HTMLElement) => ({ width: stage.offsetWidth, height: stage.offsetHeight }))
+  await expect.poll(frameSize).toEqual(IMAGE_NODE_NATIVE_MAX_FRAME)
+  const resizes = (await recordedCanvasCommands(app)).flatMap((command) => (command.type === 'resizeNode' ? [command] : []))
+  expect(resizes).toHaveLength(1)
+  const record = (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!
+  expect(record.collapsed).toBe(false)
+  expect(record.size).toEqual(resizes[0].size)
+
+  // At 1:1 and centered: 100 image pixels are hidden on the left and the right.
+  await nodeBody(page, 'poster.png').click()
+  const zoom = canvasNode(page, 'poster.png').getByRole('toolbar', { name: 'Zoom', exact: true })
+  await expect(zoom.getByTestId('image-zoom')).toHaveText('100%')
+  const canvasZoom = (await renderedViewport(page)).zoom
+  const frame = (await canvasNode(page, 'poster.png').getByTestId('image-stage').boundingBox())!
+  const before = await imageBox(page, 'poster.png')
+  expect(before.width).toBeCloseTo(natural.width * canvasZoom, 0)
+  expect(frame.x - before.x).toBeCloseTo(100 * canvasZoom, 0)
+
+  // Panning at native size moves the image under a still node, up to the image's edge. The node is larger than
+  // the window: the drag starts in its visible top-left part.
+  const start = { x: frame.x + 40, y: frame.y + 40 }
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 300, start.y + 300, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await imageBox(page, 'poster.png')).x).toBeCloseTo(frame.x, 0)
+  expect((await imageBox(page, 'poster.png')).y).toBeCloseTo(frame.y, 0)
+
+  // Back to the default size for the image's aspect ratio (plan §8: longest side 560).
+  await nodeMenu(page, 'poster.png', 'Resize to fit')
+  const expected = { width: 560, height: Math.round((560 * natural.height) / natural.width) }
+  await expect.poll(async () => (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.size).toEqual(expected)
+  await nodeBody(page, 'poster.png').click()
+  await expect(zoom.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await app.close()
 })
 
