@@ -67,6 +67,7 @@ const bridge: SpadeHostBridge = {
     setModel: (agentId, modelId) => request('agents.setModel', agentId, modelId),
     setThinking: (agentId, thinkingOptionId) => request('agents.setThinking', agentId, thinkingOptionId),
     expandChild: (ownerNodeId, agentId) => request('agents.expandChild', ownerNodeId, agentId),
+    close: (nodeId) => request('agents.close', nodeId),
     refreshConnection: () => request('agents.refreshConnection')
   },
   files: {

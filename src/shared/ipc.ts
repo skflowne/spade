@@ -112,6 +112,8 @@ export type SpadeHostBridge = {
     // Expands a Paseo child into a delegated child node of `ownerNodeId`. Collapsing it back is the
     // `removeNode` canvas command on that node.
     expandChild(ownerNodeId: string, agentId: string): Promise<Result<{ nodeId: string }>>
+    // Archives the agent in Paseo, as closing its tab there does, and removes its node.
+    close(nodeId: string): Promise<Result>
     // Re-resolves the daemon URL, reconnects and reconciles; the new state also arrives through app state.
     refreshConnection(): Promise<Result<{ connection: PaseoConnection }>>
   }

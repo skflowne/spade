@@ -110,6 +110,10 @@ export interface AgentService {
   // Expands a Paseo child of the owner node's agent into a delegated child node; returns the existing
   // node when it is already expanded there. Collapsing back is removing that node.
   expandChildAgent(ownerNodeId: string, agentId: string, actor: Actor): Promise<{ nodeId: string }>
+  // Does what closing the agent's tab does in Paseo: archives the agent (which stops it if it runs), then
+  // removes its node. An agent Paseo no longer has, or has already archived, only loses its node. Fails, keeping
+  // the node, when Paseo cannot archive it.
+  closeAgent(nodeId: string, actor: Actor): Promise<void>
   // Re-resolves the daemon URL (setting, SPADE_PASEO_URL, paseo.pid, config.json, default), reconnects
   // when it changed or the connection is down, and reconciles.
   refreshConnection(): Promise<PaseoConnection>

@@ -2,8 +2,9 @@ import { PaseoUnavailableError, type PaseoAdapter } from '../paseo'
 import { AgentServiceError } from './errors'
 
 // The part of the Paseo adapter the agent service uses. Removing or archiving a node in SPADE never
-// touches the Paseo agent behind it: `archiveAgent` is only for rolling back an agent spawned by a
-// creation command that then failed, in that same call.
+// touches the Paseo agent behind it. `archiveAgent` serves two cases only: the user closing an agent (as
+// closing its tab in Paseo archives it), and rolling back an agent spawned by a creation command that then
+// failed, in that same call.
 export type PaseoPort = Pick<
   PaseoAdapter,
   | 'start'

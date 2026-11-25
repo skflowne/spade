@@ -265,6 +265,8 @@ export class FakeAgentService implements AgentService {
     return { nodeId: ownerNodeId }
   }
 
+  async closeAgent(): Promise<void> {}
+
   async spawnChildAgent(callerAgentId: string, input: SpawnedChildAgent['input']): Promise<{ agentId: string }> {
     if (this.spawnFailure) throw this.spawnFailure
     this.spawned.push({ callerAgentId, input })

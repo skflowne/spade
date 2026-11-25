@@ -502,6 +502,25 @@ class PaseoAgentService implements SpadeAgentService {
     return { nodeId: outcome.nodeId }
   }
 
+  async closeAgent(nodeId: string, actor: Actor): Promise<void> {
+    const { projectId, target } = await this.requireAgentNode(nodeId)
+    if (target.kind !== 'agent') {
+      throw new AgentServiceError('unsupported-agent-action', 'A provider sub-agent cannot be closed; collapse it into its owner.')
+    }
+    const { agentId } = target
+    const snapshot = this.snapshots.get(agentId)
+    if (this.states.get(agentId) !== 'missing' && !snapshot?.archivedAt) {
+      const archivedAt = await callPaseo('archive the agent', () => this.paseo.archiveAgent(agentId))
+      // An owner shown on a canvas stops listing it now rather than at Paseo's next update.
+      if (snapshot) this.applySnapshot({ ...snapshot, archivedAt })
+    }
+    try {
+      await this.gateway.execute(projectId, { type: 'removeNode', nodeId }, actor)
+    } catch (error) {
+      if (!(error instanceof CanvasCommandError && error.code === 'unknown-node')) throw error
+    }
+  }
+
   async locateAgent(agentId: string): Promise<AgentLocation | null> {
     if (!nonEmpty(agentId)) return null
     // The agent, then its owners up Paseo's parent chain, as far as they are known.
