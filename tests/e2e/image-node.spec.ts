@@ -355,9 +355,11 @@ test('the wheel zooms the canvas over an inactive image node, and the image arou
   const project = await scratchDirectory(scratch, 'project')
   await writeFile(join(project, 'map.png'), png(800, 400, [20, 120, 60]))
   const { app, page } = await launchWithProject(await scratchDirectory(scratch, 'user-data'), project)
+  // A node arriving on a canvas opened empty never moves the view, so it stays where it is placed. Clear of the
+  // canvas's top-left corner, the canvas zoom below keeps the whole node, and its zoom toolbar, on screen.
   const created = await execute(page, {
     type: 'startTree',
-    node: { entityType: 'image', config: { source: { kind: 'path', path: 'map.png' } }, title: 'map.png', position: { x: 0, y: 0 } }
+    node: { entityType: 'image', config: { source: { kind: 'path', path: 'map.png' } }, title: 'map.png', position: { x: 240, y: 160 } }
   })
   expect(created.ok).toBe(true)
   await expectShown(page, 'map.png', 800, 400)
