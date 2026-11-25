@@ -7,6 +7,7 @@ import type { PathInfo } from '../../src/shared/ipc'
 import { decodeImageDataUrl, presentArtifact } from '../../src/renderer/src/entities/agent/artifactActions'
 import { effectiveExpansion, paneKindOf, withOverride } from '../../src/renderer/src/entities/agent/expansion'
 import { splitMessage } from '../../src/renderer/src/entities/agent/messageSegments'
+import { conversationRows } from '../../src/renderer/src/entities/agent/conversationRows'
 import { NEGATIVE_RECHECK_MS, PathChecks, type PathCheck } from '../../src/renderer/src/entities/agent/pathChecks'
 import { agentStatusOf, lastAssistantExcerpt } from '../../src/renderer/src/entities/agent/status'
 import { AnnotationStore } from '../../src/renderer/src/entities/agent/annotations'
@@ -673,5 +674,39 @@ test.describe('remembered conversation state', () => {
     expect(remainingDraft('Hello\nand more typed meanwhile', 'Hello')).toBe('and more typed meanwhile')
     expect(remainingDraft('Replaced meanwhile', 'Hello')).toBe('Replaced meanwhile')
     expect(remainingDraft('', 'Hello')).toBe('')
+  })
+})
+
+test.describe('conversation layers', () => {
+  const thinking = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text: id })
+  const todo = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: [] })
+  const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null })
+  const error = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'error', message: id })
+  const shape = (items: ConversationItem[]) =>
+    conversationRows(items).map((row) => (row.kind === 'item' ? row.item.id : { steps: row.id, items: row.items.map((item) => item.id) }))
+
+  test('each uninterrupted run of tool calls, thinking, and task lists is one group keyed by its first step', () => {
+    expect(
+      shape([user('u1'), thinking('t1'), tool('r1', 'read'), todo('d1'), tool('s1', 'shell'), message('a1', 'Found it'), tool('e1', 'edit'), message('a2', 'Done')])
+    ).toEqual(['u1', { steps: 't1', items: ['t1', 'r1', 'd1', 's1'] }, 'a1', { steps: 'e1', items: ['e1'] }, 'a2'])
+  })
+
+  test('messages, errors, and notices stay in the conversation layer and split the runs around them', () => {
+    expect(shape([tool('r1', 'read'), error('x1'), tool('r2', 'read'), { id: 'n1', timestamp: at, kind: 'notice', text: 'n' }, tool('r3', 'read')])).toEqual([
+      { steps: 'r1', items: ['r1'] },
+      'x1',
+      { steps: 'r2', items: ['r2'] },
+      'n1',
+      { steps: 'r3', items: ['r3'] }
+    ])
+    expect(shape([user('u1'), message('a1', 'A')])).toEqual(['u1', 'a1'])
+    expect(shape([])).toEqual([])
+  })
+
+  test('a run that grows at the end keeps its key, so its rendered group is kept', () => {
+    const before = conversationRows([user('u1'), tool('r1', 'read')])
+    const after = conversationRows([user('u1'), tool('r1', 'read'), tool('s1', 'shell')])
+    expect(before[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+    expect(after[1]).toMatchObject({ kind: 'steps', id: 'r1' })
   })
 })

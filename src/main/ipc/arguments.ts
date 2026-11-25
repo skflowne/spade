@@ -43,7 +43,7 @@ export function fields(value: unknown, name: string, allowed: readonly string[])
 }
 
 export function settingsPatch(value: unknown): Fields {
-  return fields(value, 'patch', ['agentDefaults', 'conversationExpansion', 'paseoUrl'])
+  return fields(value, 'patch', ['agentDefaults', 'conversationExpansion', 'conversationTextSize', 'paseoUrl'])
 }
 
 export function timelineQuery(value: unknown): AgentTimelineQuery | undefined {

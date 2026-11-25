@@ -194,6 +194,7 @@ test('settings missing from a stored index are filled with their defaults', asyn
     expect(loaded.settings).toEqual({
       agentDefaults: null,
       conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: true },
+      conversationTextSize: 'medium',
       paseoUrl: 'ws://remote:6767'
     })
   })
@@ -379,6 +380,7 @@ test('malformed records are refused before anything is written', async () => {
       { ...index([project('alpha')]), selectedProjectId: 'missing-project' },
       index([project('alpha'), project('alpha')]),
       { ...index([]), settings: { ...DEFAULT_APP_SETTINGS, paseoUrl: 42 } },
+      { ...index([]), settings: { ...DEFAULT_APP_SETTINGS, conversationTextSize: 'huge' } },
       { ...index([]), extra: true }
     ]
     for (const malformed of malformedIndexes) {

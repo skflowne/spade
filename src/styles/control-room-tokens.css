@@ -28,6 +28,29 @@
   --cr-text-xl: 1.25rem;
   --cr-text-display: 2rem;
 
+  /* Conversation content: its own scale, readable at 100% canvas zoom. Only conversation content consumes
+     it, so canvas chrome stays compact. --cr-conv-scale follows the conversation text-size setting (below).
+     Pixels, not rem: the app shell sets the root font size to the 13px body size, which would shrink rem
+     values; these sizes must hold wherever the tokens load. Metadata never goes below the 11px minimum. */
+  --cr-conv-scale: 1;
+  --cr-conv-text-prose: calc(15px * var(--cr-conv-scale));
+  --cr-conv-text-h1: calc(20px * var(--cr-conv-scale));
+  --cr-conv-text-h2: calc(18px * var(--cr-conv-scale));
+  --cr-conv-text-h3: calc(16px * var(--cr-conv-scale));
+  --cr-conv-text-code: calc(13px * var(--cr-conv-scale));
+  --cr-conv-text-meta: max(11px, calc(12px * var(--cr-conv-scale)));
+  --cr-conv-leading-prose: 1.6;
+  --cr-conv-leading-code: 1.55;
+  --cr-conv-measure: 90ch;
+  /* Relative to the text it separates, so it follows the setting too. */
+  --cr-conv-space-block: 0.75em;
+  --cr-conv-gap-message: var(--cr-space-7);
+  /* Steps (tool calls, thinking, task lists) form the secondary layer. */
+  --cr-conv-gap-step: var(--cr-space-1);
+  --cr-conv-step-indent: var(--cr-space-4);
+  --cr-conv-step-rule: 2px solid var(--cr-ink-700);
+  --cr-conv-step-surface: var(--cr-ink-900);
+
   /* Spacing: 4px base with two compact half-steps */
   --cr-space-1: 0.125rem;
   --cr-space-2: 0.25rem;
@@ -74,4 +97,17 @@
   --radius: var(--cr-radius-panel);
   --font: var(--cr-font-sans);
   --mono: var(--cr-font-mono);
+}
+
+/* The conversation text-size setting (AppSettings.conversationTextSize), set on the root element. */
+:root[data-conversation-text='small'] {
+  --cr-conv-scale: 0.875;
+}
+
+:root[data-conversation-text='large'] {
+  --cr-conv-scale: 1.125;
+}
+
+:root[data-conversation-text='x-large'] {
+  --cr-conv-scale: 1.25;
 }

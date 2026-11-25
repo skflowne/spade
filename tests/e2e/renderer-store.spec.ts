@@ -184,7 +184,7 @@ test.describe('agent runtimes', () => {
     listeners.state!({
       projects: [project('project'), project('other')],
       selectedProjectId: null,
-      settings: { agentDefaults: null, conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: false }, paseoUrl: null },
+      settings: { agentDefaults: null, conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: false }, conversationTextSize: 'medium', paseoUrl: null },
       paseo: { state: 'connected', url: 'ws://x/ws', error: null },
       appVersion: '0.0.0',
       problems: []

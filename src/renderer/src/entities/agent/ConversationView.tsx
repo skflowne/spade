@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import type { ConversationItem } from '@shared/agents'
 import { ConversationItemView } from './ConversationItems'
+import { conversationRows } from './conversationRows'
 import { conversationState } from './conversationState'
 
 type ConversationViewProps = {
@@ -23,6 +24,7 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const remembered = conversationState(nodeId)
+  const rows = useMemo(() => conversationRows(items), [items])
   const restoreScroll = useRef(remembered.scroll)
   const stuck = useRef(remembered.scroll?.atBottom ?? true)
   // Where following last put the view. Its scroll event may arrive after the content grew again, so an
@@ -101,7 +103,19 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
             {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
           </button>
         ) : null}
-        {items.length === 0 ? empty : items.map((item) => <ConversationItemView key={item.id} item={item} />)}
+        {items.length === 0
+          ? empty
+          : rows.map((row) =>
+              row.kind === 'item' ? (
+                <ConversationItemView key={row.item.id} item={row.item} />
+              ) : (
+                <div key={row.id} className="agent-steps" role="group" aria-label="Agent steps">
+                  {row.items.map((item) => (
+                    <ConversationItemView key={item.id} item={item} />
+                  ))}
+                </div>
+              )
+            )}
       </div>
     </div>
   )

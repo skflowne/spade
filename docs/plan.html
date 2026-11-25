@@ -538,6 +538,8 @@
 <li>Can spawn child nodes from any message, artifact, or the generic node chrome, using the tree mechanic (§4.6). The agent itself creates nodes through the agent CLI only when the user asks (§4.6).</li>
 <li>Can attach selected connected nodes as bounded context (§9).</li>
 <li>Each node's conversation UI state (draft, shared-context picks, pending annotations, loaded history, scroll position) survives collapse and level-of-detail changes for the renderer's lifetime.</li>
+<li>Conversation text has its own type scale, readable at 100% canvas zoom, and a global text-size setting (small, medium, large, extra large) that resizes every open conversation at once. Canvas chrome keeps its compact size.</li>
+<li>Messages are the primary layer. Tool calls, thinking, and task lists between two messages form one indented, quieter group, so the agent's text reads on its own.</li>
 </ul>
 <h4 id="rich-conversation-artifacts">Rich conversation artifacts</h4>
 <p>The conversation recognizes artifacts in agent and user messages and in tool output, and offers typed actions on each. Every action runs through a main-process command; the renderer never touches the filesystem or the shell.</p>
