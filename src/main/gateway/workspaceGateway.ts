@@ -60,6 +60,8 @@ export class SpadeWorkspaceGateway implements WorkspaceGateway {
   // Set when the stored index must never be overwritten.
   private indexRefusal: UnsupportedVersionError | null = null
   private queue: Promise<unknown> = Promise.resolve()
+  // The window's open side drawers (session-only view state the renderer reports), for placement.
+  private openDrawers: readonly string[] = []
 
   private constructor(options: WorkspaceGatewayOptions) {
     this.store = options.store
@@ -213,6 +215,11 @@ export class SpadeWorkspaceGateway implements WorkspaceGateway {
     })
   }
 
+  // Replaces the set of nodes whose side drawer is open; never persisted.
+  setOpenDrawers(nodeIds: readonly string[]): void {
+    this.openDrawers = [...nodeIds]
+  }
+
   // Rejects with CanvasCommandError: unknown-project, or canvas-unavailable when the stored canvas is unreadable.
   getCanvas(projectId: string): Promise<Canvas> {
     if (typeof projectId !== 'string' || !this.getProject(projectId)) {
@@ -259,7 +266,8 @@ export class SpadeWorkspaceGateway implements WorkspaceGateway {
           now: this.now().toISOString(),
           createId: this.createId,
           entities: this.entities,
-          nodeId
+          nodeId,
+          openDrawers: this.openDrawers
         })
         if (result.canvas !== canvas) {
           await this.store.saveCanvas(result.canvas)

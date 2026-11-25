@@ -108,6 +108,7 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
         return toCommandFailure(error)
       }
     },
+    'canvas.setOpenDrawers': (nodeIds) => result(async () => gateway.setOpenDrawers(args.ids(nodeIds, 'nodeIds'))),
 
     'agents.listProviders': () => result(async () => ({ providers: await agents.listProviders() })),
     'agents.getRuntimes': (projectId) => envelope(async () => agents.runtimes(project(projectId).id)),

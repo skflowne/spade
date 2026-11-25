@@ -191,7 +191,11 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
     const answers = await page.evaluate(async () => {
       const host = (window as unknown as HostWindow).spadeHost as unknown as {
         projects: { select(id: unknown): Promise<unknown>; rename(id: unknown, name: unknown): Promise<unknown> }
-        canvas: { execute(id: unknown, command: unknown): Promise<unknown>; get(id: unknown): Promise<unknown> }
+        canvas: {
+          execute(id: unknown, command: unknown): Promise<unknown>
+          get(id: unknown): Promise<unknown>
+          setOpenDrawers(ids: unknown): Promise<unknown>
+        }
         agents: { prompt(id: unknown, input: unknown): Promise<unknown> }
         app: { updateSettings(patch: unknown): Promise<unknown> }
       }
@@ -205,6 +209,8 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
         }),
         settings: await host.app.updateSettings({ paseoUrl: 7 }),
         prompt: await host.agents.prompt('node', { text: 'hi', extra: true }),
+        drawersNotList: await host.canvas.setOpenDrawers('node'),
+        drawersBadId: await host.canvas.setOpenDrawers(['node', 7]),
         unknownAgent: await host.agents.prompt('node', { text: 'hi' }),
         get: await host.canvas.get(null).then(
           () => 'resolved',
@@ -219,6 +225,8 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
     expect(answers.unknownProject).toMatchObject({ ok: false, error: { code: 'unknown-project' } })
     expect(answers.settings).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
     expect(answers.prompt).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
+    expect(answers.drawersNotList).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
+    expect(answers.drawersBadId).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
     expect(answers.unknownAgent).toMatchObject({ ok: false, error: { code: 'unknown-node' } })
     expect(answers.get).toMatch(/^invalid-argument: /)
     expect(JSON.stringify(answers)).not.toMatch(/\n\s+at /)

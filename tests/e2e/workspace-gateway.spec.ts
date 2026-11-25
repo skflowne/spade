@@ -455,6 +455,24 @@ test('publishes applied commands with their actor and records agent changes in t
   })
 })
 
+test('places every new node, whoever asks, clear of the side drawers the window reports open', async () => {
+  await withFixture(async ({ projectDirectory, open }) => {
+    const gateway = await open()
+    const { project } = await gateway.createProject(await projectDirectory('drawers'))
+    const first = await gateway.execute(project.id, { type: 'startTree', node: note('first') }, user)
+
+    gateway.setOpenDrawers([first.nodeId!])
+    const second = await gateway.execute(project.id, { type: 'startTree', node: note('second') }, agent)
+    gateway.setOpenDrawers([])
+    const third = await gateway.execute(project.id, { type: 'startTree', node: note('third') }, user)
+
+    const positions = new Map((await gateway.getCanvas(project.id)).nodes.map((node) => [node.id, node.position]))
+    // Notes are 320 wide; an open drawer adds 6 + 360 to the right of its node; trees keep 240 apart.
+    expect(positions.get(second.nodeId!)).toEqual({ x: 320 + 6 + 360 + 240, y: 0 })
+    expect(positions.get(third.nodeId!)).toEqual({ x: 926 + 320 + 240, y: 0 })
+  })
+})
+
 test('restores projects, selection, settings and canvases in a fresh gateway over the same directory', async () => {
   await withFixture(async ({ projectDirectory, open }) => {
     const gateway = await open()

@@ -9,6 +9,9 @@ import {
   type Point
 } from '../../src/shared/domain'
 import {
+  DRAWER_GAP,
+  DRAWER_MIN_HEIGHT,
+  DRAWER_WIDTH,
   PARENT_CHILD_SPACING,
   SIBLING_SPACING,
   TREE_SPACING,
@@ -209,4 +212,78 @@ test('nodes of unregistered entity types still reserve space', () => {
     x: UNKNOWN_ENTITY_SIZE.width + 240,
     y: 0
   })
+})
+
+test('drawer constants match the drawer the canvas draws', () => {
+  expect(DRAWER_GAP).toBe(6)
+  expect(DRAWER_WIDTH).toBe(360)
+  expect(DRAWER_MIN_HEIGHT).toBe(320)
+})
+
+// An open side drawer hangs right of its node: 6 past the node's right edge, 360 wide, at least 320 tall.
+const DRAWER_EXTENT = 6 + 360
+
+test('a later sibling starts past an earlier sibling open drawer', () => {
+  const canvas = canvasOf(
+    { id: 'a', at: { x: 0, y: 0 }, type: 'agent' },
+    { id: 'b', at: { x: 0, y: 880 }, parent: 'a', type: 'agent' }
+  )
+  expect(placeNode(canvas, entities, { parentId: 'a', size: AGENT })).toEqual({ x: 640 + 96, y: 880 })
+  expect(placeNode(canvas, entities, { parentId: 'a', size: AGENT, openDrawers: ['b'] })).toEqual({
+    x: 640 + DRAWER_EXTENT + 96,
+    y: 880
+  })
+})
+
+test('a new root starts past the open drawer of the rightmost node', () => {
+  const canvas = canvasOf({ id: 'a', at: { x: 0, y: 0 }, type: 'agent' })
+  expect(placeNode(canvas, entities, { parentId: null, size: AGENT, openDrawers: ['a'] })).toEqual({
+    x: 640 + DRAWER_EXTENT + 240,
+    y: 0
+  })
+})
+
+test('a slot under an open drawer of another branch slides right past it', () => {
+  // A cousin's drawer reaches over the natural slot of b's first child; the cousin itself does not.
+  const canvas = canvasOf(
+    { id: 'r', at: { x: 0, y: 0 }, type: 'agent' },
+    { id: 'b', at: { x: 0, y: 880 }, parent: 'r' },
+    { id: 'c', at: { x: -1100, y: 1400 }, parent: 'r', type: 'agent' }
+  )
+  // Natural slot: (0, 880 + 200 + 160). c's drawer spans x -454..-94, y 1400..2120: within sibling spacing.
+  expect(placeNode(canvas, entities, { parentId: 'b', size: NOTE })).toEqual({ x: 0, y: 1240 })
+  expect(placeNode(canvas, entities, { parentId: 'b', size: NOTE, openDrawers: ['c'] })).toEqual({
+    x: -1100 + 640 + DRAWER_EXTENT + 96,
+    y: 1240
+  })
+})
+
+test('an open drawer is as tall as its node expanded footprint, and at least its minimum height', () => {
+  // Another tree's collapsed agent presents 96 tall; its drawer grows with it to 720 once expanded.
+  const collapsed = canvasOf(
+    { id: 'r', at: { x: 0, y: 0 }, type: 'agent' },
+    { id: 'a', at: { x: -1100, y: 200 }, type: 'agent', collapsed: true }
+  )
+  // Natural slot (0, 880) is clear of the drawer's minimum height (200 + 320 + 240) but not of its expanded one.
+  expect(placeNode(collapsed, entities, { parentId: 'r', size: NOTE, openDrawers: ['a'] })).toEqual({
+    x: -1100 + 640 + DRAWER_EXTENT + 240,
+    y: 880
+  })
+
+  // A 100-tall node's drawer is still 320 tall: a wide first child clears it.
+  const short = canvasOf({ id: 'r', at: { x: 0, y: 0 }, type: 'agent', size: { width: 640, height: 100 } })
+  const wide = { width: 700, height: 200 }
+  expect(placeNode(short, entities, { parentId: 'r', size: wide })).toEqual({ x: 0, y: 260 })
+  expect(placeNode(short, entities, { parentId: 'r', size: wide, openDrawers: ['r'] })).toEqual({
+    x: 640 + DRAWER_EXTENT + 96,
+    y: 260
+  })
+})
+
+test('closed drawers, unknown ids, and drawers of archived nodes reserve nothing', () => {
+  const canvas = canvasOf(
+    { id: 'a', at: { x: 0, y: 0 }, type: 'agent' },
+    { id: 'b', at: { x: 0, y: 880 }, parent: 'a', type: 'agent', archived: true }
+  )
+  expect(placeNode(canvas, entities, { parentId: null, size: NOTE, openDrawers: ['gone', 'b'] })).toEqual({ x: 640 + 240, y: 0 })
 })

@@ -78,6 +78,8 @@ export class SpadeStore {
       (app) => this.receiveAppState(app),
       (error: unknown) => this.update({ startupError: describe(error) })
     )
+    // A reloaded window starts with every drawer closed; the main process may still hold the previous set.
+    this.reportOpenDrawers()
     return () => unsubscribe.forEach((stop) => stop())
   }
 
@@ -193,6 +195,12 @@ export class SpadeStore {
     if (open) openDrawers.add(nodeId)
     else openDrawers.delete(nodeId)
     this.setSession({ openDrawers })
+    this.reportOpenDrawers()
+  }
+
+  // Best effort: a lost report only lets placement put a node under a drawer, which the user can move.
+  private reportOpenDrawers(): void {
+    this.host.canvas.setOpenDrawers([...this.state.session.openDrawers]).catch(() => undefined)
   }
 
   // --- Internals ---

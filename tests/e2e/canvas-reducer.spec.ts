@@ -166,6 +166,20 @@ test.describe('creation', () => {
     expectError(() => session.root(note(), { nodeId: 'same' }), 'invalid-command')
   })
 
+  test('creation keeps new nodes clear of the side drawers the context reports open', () => {
+    const session = new Session()
+    const root = session.root(agentSeed())
+    const first = session.child(root, agentSeed())
+    // first's drawer hangs 6 past its right edge, 360 wide: the next sibling starts past it.
+    const second = session.run(
+      { type: 'spawnChild', sourceNodeId: root, node: agentSeed(), origin: 'delegated' },
+      { openDrawers: [first] }
+    )
+    expect(session.node(second.nodeId!).position).toEqual({ x: 640 + 6 + 360 + 96, y: 720 + 160 })
+    const tree = session.run({ type: 'startTree', node: note() }, { openDrawers: [second.nodeId!] })
+    expect(session.node(tree.nodeId!).position).toEqual({ x: 1102 + 640 + 6 + 360 + 240, y: 0 })
+  })
+
   test('spawnChild defaults to a child of the source, placed to its right, inheriting its workspace', () => {
     const session = new Session()
     session.run({ type: 'upsertWorkspace', workspace: { id: 'ws', cwd: 'C:\\p', name: 'p' } })
