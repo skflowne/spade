@@ -411,6 +411,7 @@
 <li><code>collapseNode(nodeId)</code> / <code>expandNode(nodeId)</code></li>
 <li><code>archiveNode(nodeId)</code> / <code>removeNode(nodeId)</code></li>
 <li><code>focusNode(nodeId)</code> / <code>fitNodes(nodeIds)</code></li>
+<li>On a selection, each as one change: <code>collapseNodes</code> / <code>expandNodes</code> / <code>archiveNodes</code> / <code>restoreNodes(nodeIds)</code> and <code>arrangeNodes(nodeIds, arrangement)</code> (§8). As built, they are the UI's; the agent CLI does not offer them.</li>
 </ol>
 <p>Resource-specific operations remain typed actions exposed by the entity definition.</p>
 <h3 id="5-4-examples-of-entity-specific-actions">5.4 Examples of entity-specific actions</h3>
@@ -523,7 +524,8 @@
 <ul>
 <li>Collapsing, hiding, archiving, or removing the active node returns input to the outer canvas.</li>
 <li>Escape that closes a dialog, popover, or menu does not deactivate the node behind it.</li>
-<li>A right-click on a node opens the node's <code>⋯</code> menu at the pointer.</li>
+<li>A right-click on a node opens the node's <code>⋯</code> menu at the pointer, or the selection's menu when the node is one of several selected (§12).</li>
+<li>Selecting never takes input from an active body: a selection box starts only on empty canvas, and a <code>Shift</code> or <code>Ctrl</code> click inside an active body stays the body's. On an inactive body, such a click only selects the node.</li>
 <li>The header holds the icon, the title, which takes all the width the rest leaves, the type, the status, and only these buttons: <code>Focus</code>, <code>Fit</code>, <code>Full height</code>, <code>Restore size</code> once a focus has resized the node, a close button (✕) on agents, and <code>⋯</code>. Related nodes, collapsing and expanding the node or its branch, and every other node action are in <code>⋯</code> and the right-click menu. A node whose branch is collapsed says how many nodes it hides.</li>
 <li><code>Fit</code>, <code>Full height</code>, and every other focus move center the node in whichever free canvas area shows it larger: the full width above the overview (the view controls, and the minimap when shown) or the full height beside it. Only the overview's own corner is kept free, not a band across the canvas. <code>Fit all</code> frames the nodes in the area above the overview.</li>
 <li><code>Focus</code> is readable focus: it resizes the node, through the same canvas commands as a resize by hand, to fill the larger free area less small margins at 100% zoom, keeping its top-left corner. <code>Restore size</code> returns it to the exact rect it had before its first focus. That rect is renderer session state, kept until the app quits and never stored on the node. A collapsed node offers no <code>Focus</code>.</li>
@@ -662,7 +664,7 @@ const defaultConversationExpansion = {
 <li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot further along the row of siblings is used.</li>
 <li><strong>Trees grow downward.</strong> A child is placed below its parent. Siblings line up left to right in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them. A <code>child</code> edge runs from the parent's bottom to the child's top.</li>
 <li><strong>New roots</strong> start beside the existing trees of the target container, to their right, top-aligned.</li>
-<li><strong>User position is authoritative.</strong> Automatic layout never moves a node the user has placed or moved. A later explicit <code>Tidy branch</code> command may re-lay out one branch on request; it is not required for v1.</li>
+<li><strong>User position is authoritative.</strong> Automatic layout never moves a node the user has placed or moved. Nodes move only when the user asks: by dragging, or by arranging a selection (below). A <code>Tidy branch</code> command that re-lays out one branch is not required for v1.</li>
 <li><strong>Containers fit and keep gutters.</strong> Groups and projects auto-fit their members with padding and preserve the navigation gutters of §6.</li>
 <li><strong>Viewport on spawn.</strong> After a user-initiated spawn, the canvas centers the new node at a readable zoom; it does not fit-all. Nodes created by agents never take over the viewport.</li>
 </ol>
@@ -679,8 +681,17 @@ const defaultConversationExpansion = {
 <li>Centering a new node uses the canvas area the overview leaves free (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>
 </ul>
+<h3 id="layout-arranging">Arranging a selection</h3>
+<p>Decided in SPADE-43. The user can arrange the nodes they selected (§12); each arrangement is one <code>arrangeNodes</code> command over exactly those nodes, recorded in the activity log with the nodes it moved or resized:</p>
+<ul>
+<li><strong>Align</strong> left, horizontal centers, right, top, vertical centers, or bottom, against the bounds of the selection.</li>
+<li><strong>Distribute</strong> horizontally or vertically, for three nodes or more: the first and last node along the axis stay, and the others are spaced evenly between them. When they do not fit between those two, they are laid out 48 apart from the first.</li>
+<li><strong>Tidy</strong> as a grid or as a column: in reading order (top, then left), from the selection's top-left corner, 48 apart. A grid has as many columns as the square root of the node count, rounded up; each column is as wide as its widest node and each row as tall as its tallest.</li>
+<li><strong>Same size</strong> gives every node the largest expanded width and height among them, without moving any.</li>
+</ul>
+<p>Aligning, distributing, and tidying use the size each node is drawn at, so a collapsed node lines up by its collapsed size; they never resize. Expanding a node afterwards may overlap a neighbour, as after a drag.</p>
 <h3 id="layout-implementation">Implementation constraint</h3>
-<p>Placement is one pure, deterministic function over the existing rectangles, the parent, and the new node's size. It lives in shared code and is tested directly. Entity renderers never compute positions.</p>
+<p>Placement is one pure, deterministic function over the existing rectangles, the parent, and the new node's size. Arranging is another, over the selected nodes' rectangles (<code>src/shared/arrange.ts</code>). Both live in shared code and are tested directly. Entity renderers never compute positions.</p>
 <h2 id="9-context-passed-to-agents">9. Context passed to agents</h2>
 <p>Connections do not automatically inject unlimited content. SPADE builds an explicit, bounded context projection.</p>
 <pre><code class="language-ts">type AgentContextReference = {
@@ -787,6 +798,8 @@ const defaultConversationExpansion = {
 <ul>
 <li><strong>Canvas menu.</strong> A right-click on empty canvas opens it: <code>New node</code> lists every creatable type and creates the node at the clicked point as a new tree (§8); <code>Back</code> and <code>Forward</code> (also <code>Alt+←</code> and <code>Alt+→</code>); <code>Fit all</code>; <code>Zoom to 100%</code>; <code>Activity</code>; <code>Archived</code>.</li>
 <li><strong>Node menu.</strong> A right-click on a node opens its <code>⋯</code> menu at the pointer (§6).</li>
+<li><strong>Selection.</strong> <code>Shift</code>+click or <code>Ctrl</code>+click adds a node to the selection or takes it out. <code>Shift</code>+drag from empty canvas draws a box that selects every node it touches; a plain drag keeps panning, so the box needs the modifier. <code>Ctrl+A</code> selects every shown node, and <code>Escape</code> clears the selection once no node body has input; so do a click on empty canvas and the selection bar's ✕. Dragging the header of any selected node moves them all as one <code>moveNodes</code> command.</li>
+<li><strong>Selection bar and menu.</strong> While two or more nodes are selected, a bar floats over the top center of the canvas: the count, <code>Align</code>, <code>Distribute</code>, and <code>Tidy</code> menus (§8), <code>Same size</code>, <code>Collapse</code> (or <code>Expand</code> when all are collapsed), <code>Archive</code>, and ✕ to clear. A right-click on any selected node opens the same actions as a menu, with <code>Clear selection</code>. Each action is one command over the selection. Archiving shows a notice whose <code>Undo</code> restores exactly the nodes it archived; SPADE has no other undo.</li>
 <li><strong>View controls.</strong> A strip on top of the minimap: zoom out, zoom to 100% (showing the current zoom), zoom in, <code>Fit all</code>, and the minimap toggle. It stays when the minimap is hidden, so the toggle can bring the minimap back.</li>
 <li><strong>Sidebar.</strong> The open canvas's section holds node search (<code>Ctrl+K</code>), the Activity and Archived panel toggles, and the keyboard shortcuts (§4.3).</li>
 </ul>
