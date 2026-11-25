@@ -1,4 +1,5 @@
 import { open, type FileHandle } from 'node:fs/promises'
+import { isNetworkPath } from '../../shared/paths'
 import { FileServiceError } from './errors'
 import {
   IMAGE_HEADER_BYTES,
@@ -29,6 +30,8 @@ function openFailure(path: string, error: unknown): FileServiceError {
   const code = errnoCode(error)
   if (code === 'ENOENT' || code === 'ENOTDIR') return new FileServiceError('image-missing', `${path} does not exist.`)
   if (code === 'EISDIR') return new FileServiceError('image-missing', `${path} is a directory, not an image.`)
+  // Windows reports a share it cannot reach (no such host or share) as UNKNOWN; path inspection calls it missing too.
+  if (code === 'UNKNOWN' && isNetworkPath(path)) return new FileServiceError('image-missing', `${path} cannot be reached.`)
   return new FileServiceError('image-unreadable', `${path} cannot be read (${code ?? String(error)}).`)
 }
 

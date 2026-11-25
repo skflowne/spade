@@ -7,8 +7,11 @@ export {
 } from './controlServer'
 export {
   controlPaths,
+  launcherCommands,
   posixShimScript,
+  powershellQuote,
   powershellShimScript,
+  shellQuote,
   windowsShimScript,
   type ControlPaths,
   type ShimPaths,

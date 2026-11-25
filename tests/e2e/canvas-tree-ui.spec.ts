@@ -677,6 +677,8 @@ test('re-renders only the body whose node changed: not on a saved viewport, not 
   try {
     await countBodyRenders(page)
     await openProjectFromSidebar(spade, await scratchDirectory(scratch, 'project'))
+    // Opening a project finishes after the click; the canvas shows once it is selected.
+    await expect(page.getByTestId('canvas')).toBeVisible()
     const stillId = await seedNote(page, 'Still')
     const changingId = await seedNote(page, 'Changing')
     await fitAll(page)

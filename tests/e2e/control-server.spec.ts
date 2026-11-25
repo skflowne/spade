@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { join, resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import {
   createControlServer,
@@ -15,11 +13,12 @@ import {
   type ControlServerInfo
 } from '../../src/main/control'
 import { AgentServiceError } from '../../src/main/agents'
+import { writeDiscoveryFile } from '../../src/main/control/files'
 import { MAX_PAGE_LIMIT } from '../../src/main/control/protocol'
+import { nodeFileOperations, writeFileAtomically } from '../../src/main/persistence/fileOperations'
 import type { Actor } from '../../src/shared/domain'
 import { agentSeed, FakeAgentService, FakeGateway, noteSeed } from '../control-fakes'
-
-const run = promisify(execFile)
+import { electronExecutable, platformLaunchers } from '../launchers'
 
 type Reply = { status: number; body: { ok: boolean; result?: unknown; error?: { code: string; message: string } } }
 
@@ -611,6 +610,7 @@ test.describe('discovery and launcher shims', () => {
     expect(info.controlFile).toBe(controlFile)
     const discovery = JSON.parse(await readFile(controlFile, 'utf8'))
     expect(discovery).toEqual({ version: 1, url: info.url, token: info.token, pid: process.pid, startedAt: expect.any(String) })
+    // Windows ignores the mode; the per-user data directory's ACL protects the file (docs/foundation.html).
     if (process.platform !== 'win32') expect((await stat(controlFile)).mode & 0o777).toBe(0o600)
     expect((await readdir(dataDirectory)).sort()).toEqual(['bin', 'control.json'])
     expect((await readdir(join(dataDirectory, 'bin'))).sort()).toEqual(['spade', 'spade.cmd', 'spade.ps1'])
@@ -623,6 +623,26 @@ test.describe('discovery and launcher shims', () => {
     expect(JSON.parse(await readFile(controlFile, 'utf8')).token).toBe(restarted.token)
   })
 
+  test('the discovery file and the stores’ documents replace a file a reader holds open', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'spade-open-'))
+    directories.push(directory)
+    const discovery = { version: 1, url: 'http://127.0.0.1:1', token: 'new', pid: 1, startedAt: '' } as const
+    const writers = [
+      { path: join(directory, 'control.json'), write: (path: string) => writeDiscoveryFile(path, discovery) },
+      { path: join(directory, 'canvas.json'), write: (path: string) => writeFileAtomically(nodeFileOperations, path, 'new') }
+    ]
+    for (const { path, write } of writers) {
+      await writeFile(path, 'old')
+      // A CLI process reading the file: on Windows the replace fails while it is open, and is retried.
+      const reader = await open(path, 'r')
+      const closed = new Promise((resolve) => setTimeout(resolve, 50)).then(() => reader.close())
+      await write(path)
+      await closed
+      expect(await readFile(path, 'utf8'), path).toContain('new')
+    }
+    expect((await readdir(directory)).sort()).toEqual(['canvas.json', 'control.json'])
+  })
+
   test('stop leaves a discovery file that another instance has since replaced', async () => {
     const { server, dataDirectory } = await world()
     const controlFile = join(dataDirectory, 'control.json')
@@ -631,14 +651,21 @@ test.describe('discovery and launcher shims', () => {
     expect(JSON.parse(await readFile(controlFile, 'utf8')).token).toBe('other')
   })
 
-  test('the POSIX shim runs the CLI script with the app executable in Node mode, paths with spaces and quotes intact', async () => {
-    test.skip(process.platform === 'win32', 'POSIX shell shim')
+  test('every launcher of the platform runs the CLI script with the app executable in Node mode, paths and text intact', async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), "spade it's data "))
     directories.push(dataDirectory)
-    const cliScriptPath = join(dataDirectory, "my cli's.mjs")
+    // The characters each shell treats specially, in the paths the launchers quote.
+    const scripts = join(dataDirectory, 'R&D ^1 100% $HOME `x`')
+    await mkdir(scripts)
+    const cliScriptPath = join(scripts, "my cli's.mjs")
     await writeFile(
       cliScriptPath,
-      'console.log(JSON.stringify({ argv: process.argv.slice(2), control: process.env.SPADE_CONTROL_FILE, node: process.env.ELECTRON_RUN_AS_NODE }))\n'
+      [
+        "let input = ''",
+        "process.stdin.on('data', (chunk) => (input += chunk))",
+        "process.stdin.on('end', () => console.log(JSON.stringify({ argv: process.argv.slice(2), control: process.env.SPADE_CONTROL_FILE, node: process.env.ELECTRON_RUN_AS_NODE, input: input.replace(/\\r?\\n$/, '') })))",
+        ''
+      ].join('\n')
     )
     const server = createControlServer({
       gateway: new FakeGateway(),
@@ -646,18 +673,27 @@ test.describe('discovery and launcher shims', () => {
       entities: new FakeGateway().entities,
       dataDirectory,
       cliScriptPath,
-      executablePath: process.execPath
+      executablePath: electronExecutable
     })
     servers.push(server)
     const info = await server.start()
     expect(info.shimPath).toBe(join(dataDirectory, 'bin', process.platform === 'win32' ? 'spade.cmd' : 'spade'))
 
-    const { stdout } = await run(join(dataDirectory, 'bin', 'spade'), ['tree', '--title', "it's a $HOME `x`"])
-    expect(JSON.parse(stdout)).toEqual({
-      argv: ['tree', '--title', "it's a $HOME `x`"],
-      control: join(dataDirectory, 'control.json'),
-      node: '1'
-    })
+    const args = ['tree', '--title', "it's a $HOME `x` ^ & | > <", '-']
+    const text = `Quote " & | > %PATH% $HOME \`x\` 'q' é`
+    const env = { ...process.env, SPADE_CONTROL_FILE: undefined, ELECTRON_RUN_AS_NODE: undefined }
+    for (const launcher of platformLaunchers(server.paths, env)) {
+      const result = await launcher.run(args, `${text}\n`)
+      expect(result, launcher.shell).toMatchObject({ code: 0, stderr: '' })
+      const received = JSON.parse(result.stdout)
+      // Git Bash hands the control file over with forward slashes.
+      expect({ ...received, control: resolve(received.control) }, launcher.shell).toEqual({
+        argv: args,
+        control: join(dataDirectory, 'control.json'),
+        node: '1',
+        input: text
+      })
+    }
   })
 
   test('the Windows shim quotes every path and keeps its environment local', () => {
@@ -684,6 +720,8 @@ test.describe('discovery and launcher shims', () => {
       executablePath: 'C:\\Program Files\\R&D ^1 $env:X `n\\SPADE.exe',
       cliScriptPath: 'C:\\Users\\Ann’s 100% "app"\\out\\main\\cli.js'
     })
+    // Single-quoted strings expand nothing; every quote character PowerShell accepts is doubled.
+    const command = "& 'C:\\Program Files\\R&D ^1 $env:X `n\\SPADE.exe' 'C:\\Users\\Ann’’s 100% \"app\"\\out\\main\\cli.js' @args"
     // A UTF-8 byte order mark, so Windows PowerShell 5.1 reads non-ASCII paths correctly.
     expect(script.startsWith('\uFEFF')).toBe(true)
     expect(script.slice(1).split('\r\n')).toEqual([
@@ -692,14 +730,13 @@ test.describe('discovery and launcher shims', () => {
       'try {',
       "  $env:SPADE_CONTROL_FILE = 'C:\\Users\\O''Neil\\AppData\\Roaming\\SPADE\\control.json'",
       "  $env:ELECTRON_RUN_AS_NODE = '1'",
-      // Single-quoted strings expand nothing; every quote character PowerShell accepts is doubled.
-      "  & 'C:\\Program Files\\R&D ^1 $env:X `n\\SPADE.exe' 'C:\\Users\\Ann’’s 100% \"app\"\\out\\main\\cli.js' @args",
-      '  $spadeExit = $LASTEXITCODE',
+      '  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      // Text piped into the launcher goes on to the CLI's stdin.
+      `  if ($MyInvocation.ExpectingInput) { $input | ${command} } else { ${command} }`,
       '} finally {',
       '  $env:SPADE_CONTROL_FILE = $spadePrevious[0]',
       '  $env:ELECTRON_RUN_AS_NODE = $spadePrevious[1]',
       '}',
-      'exit $spadeExit',
       ''
     ])
   })
@@ -761,7 +798,9 @@ test.describe('agent instructions', () => {
       platform: 'win32'
     })
     const bash = "'C:/Users/O'\\''Neil B/AppData/Roaming/SPADE/bin/spade'"
-    const powershell = "& 'C:\\Users\\O''Neil B\\AppData\\Roaming\\SPADE\\bin\\spade.ps1'"
+    // A script block, because a Windows client's default policy refuses to run script files.
+    const powershell =
+      "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath 'C:\\Users\\O''Neil B\\AppData\\Roaming\\SPADE\\bin\\spade.ps1')))"
     const cmd = '"C:\\Users\\O\'Neil B\\AppData\\Roaming\\SPADE\\bin\\spade.cmd"'
     expect(windows).toContain('node-7')
     expect(windows).toContain(`\`${bash} skill\``)

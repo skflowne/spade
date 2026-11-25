@@ -46,9 +46,12 @@ export function posixShimScript(target: ShimTarget): string {
 }
 
 // Runs in the caller's PowerShell session, so it restores the two variables it sets. Arguments go to the
-// executable through `@args`, never through cmd.exe. The byte order mark makes Windows PowerShell 5.1 read
-// the file as UTF-8 instead of the ANSI code page.
+// executable through `@args`, never through cmd.exe, and piped text goes to its stdin as BOM-less UTF-8.
+// It may run as a script block (see `launcherCommands`), where `exit` would end the caller's session, so
+// the exit code is left in `$LASTEXITCODE`, as for any native command. The byte order mark makes Windows
+// PowerShell 5.1 read the file as UTF-8 instead of the ANSI code page.
 export function powershellShimScript(target: ShimTarget): string {
+  const command = `& ${powershellQuote(target.executablePath)} ${powershellQuote(target.cliScriptPath)} @args`
   return (
     '\uFEFF' +
     [
@@ -57,13 +60,12 @@ export function powershellShimScript(target: ShimTarget): string {
       'try {',
       `  $env:${CONTROL_FILE_ENV} = ${powershellQuote(target.controlFile)}`,
       "  $env:ELECTRON_RUN_AS_NODE = '1'",
-      `  & ${powershellQuote(target.executablePath)} ${powershellQuote(target.cliScriptPath)} @args`,
-      '  $spadeExit = $LASTEXITCODE',
+      '  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      `  if ($MyInvocation.ExpectingInput) { $input | ${command} } else { ${command} }`,
       '} finally {',
       `  $env:${CONTROL_FILE_ENV} = $spadePrevious[0]`,
       '  $env:ELECTRON_RUN_AS_NODE = $spadePrevious[1]',
       '}',
-      'exit $spadeExit',
       ''
     ].join('\r\n')
   )
@@ -81,6 +83,20 @@ export function windowsShimScript(target: ShimTarget): string {
     'exit /b %ERRORLEVEL%',
     ''
   ].join('\r\n')
+}
+
+export type LauncherShell = 'posix' | 'powershell' | 'cmd'
+
+// How each shell family runs the CLI; `<command>` follows. PowerShell loads the launcher as a script block
+// because the default policy on Windows clients (`Restricted`) refuses to run any script file.
+// `powershell -ExecutionPolicy Bypass -File` is no alternative: it binds the arguments itself and rejects `-`.
+export function launcherCommands(shims: ShimPaths): Record<LauncherShell, string> {
+  const posix = posixPath(shims.posixShim)
+  return {
+    posix: /^[A-Za-z0-9_./-]+$/.test(posix) ? posix : shellQuote(posix),
+    powershell: `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath ${powershellQuote(shims.powershellShim)})))`,
+    cmd: `"${shims.windowsShim}"`
+  }
 }
 
 export function shellQuote(value: string): string {
