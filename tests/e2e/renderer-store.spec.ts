@@ -227,3 +227,18 @@ test.describe('side drawers', () => {
     expect([...store.getSnapshot().session.openDrawers]).toEqual(['b'])
   })
 })
+
+test.describe('readable focus', () => {
+  test('remembers the rect a node had before its first focus until it is restored, then forgets it', () => {
+    const store = new SpadeStore({} as SpadeHostBridge)
+    const before = { x: 10, y: 20, width: 640, height: 720 }
+    store.rememberPreFocusRect('a', before)
+    // Focusing again, at the focused size, keeps the rect from before the first focus.
+    store.rememberPreFocusRect('a', { x: 10, y: 20, width: 1400, height: 900 })
+    expect(store.getSnapshot().session.preFocusRects.get('a')).toEqual(before)
+
+    expect(store.takePreFocusRect('a')).toEqual(before)
+    expect(store.getSnapshot().session.preFocusRects.has('a')).toBe(false)
+    expect(store.takePreFocusRect('a')).toBeUndefined()
+  })
+})

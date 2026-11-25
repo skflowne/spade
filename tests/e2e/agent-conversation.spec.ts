@@ -1012,9 +1012,11 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect((await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.size).toEqual(sizeBefore)
 
-    // Collapsing it removes its node; its owner lists it again.
-    await nodeMenu(page, 'Reviewer', 'Collapse into owner')
+    // One click on its ✕ removes its node, asking nothing; its owner lists it again.
+    await canvasNode(page, 'Reviewer').getByRole('button', { name: "Close into Lead's list" }).click()
     await expect.poll(async () => (await readCanvas(page)).nodes.map((node) => node.title)).toEqual(['Lead'])
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    expect(await agentCalls(app, 'agents.close')).toEqual([])
     await showAgent(session, nodeId, [], lead([{ ...worker, children: [helper] }, reviewer]))
     await fitAll(page)
     await toggle.click()
@@ -1059,6 +1061,45 @@ test('an agent started from an agent node is placed next to it without an edge; 
     await dialog.getByRole('button', { name: 'Cancel' }).click()
   } finally {
     await app.close()
+  }
+})
+
+test('closing an agent without an owner archives it through the agent service, asking first while it runs', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session, 'Solo')
+    await showAgent(session, nodeId, [], { activity: 'running', status: 'running' })
+    const header = nodeHeader(page, 'Solo')
+    // The header holds only the view buttons, the close button, and the menu.
+    await expect(header.getByRole('button', { name: 'Close agent' })).toBeVisible()
+    expect(await header.getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))).toEqual([
+      'Focus',
+      'Fit',
+      'Full height',
+      'Close agent',
+      'Node actions'
+    ])
+
+    const close = header.getByRole('button', { name: 'Close agent' })
+    await close.click()
+    const confirm = page.getByRole('alertdialog', { name: 'Close Solo?' })
+    await expect(confirm).toContainText('still running')
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    expect(await agentCalls(app, 'agents.close')).toEqual([])
+    await close.click()
+    await confirm.getByRole('button', { name: 'Close agent' }).click()
+    await expect.poll(() => agentCalls(app, 'agents.close')).toEqual([[nodeId]])
+
+    // An idle agent closes from its menu without a question; a failure is shown.
+    await showAgent(session, nodeId, [], { activity: 'idle', status: 'idle' })
+    await setReply(app, 'agents.close', { ok: false, error: { code: 'paseo-unavailable', message: 'Paseo is unreachable.' } })
+    await nodeMenu(page, 'Solo', 'Close agent')
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect.poll(() => agentCalls(app, 'agents.close')).toEqual([[nodeId], [nodeId]])
+    await expect(page.getByRole('region', { name: 'Notices' })).toContainText('Could not close the agent: Paseo is unreachable.')
+  } finally {
+    await session.app.close()
   }
 })
 
@@ -1436,9 +1477,10 @@ test('an agent expanded from the agents pane lands clear of every open drawer an
     const positions = new Map((await readCanvas(page)).nodes.map((node) => [node.id, node.position]))
     expect(positions.get(secondId)).toEqual({ x: positions.get(firstId)!.x + 640 + 6 + 360 + 96, y: positions.get(firstId)!.y })
     const node = canvasNode(page, 'Second')
-    await expectCenteredInView(page, node)
+    // Taller than the area above the overview at 100%, it is shown whole in the full height beside it.
+    await expectCenteredInView(page, node, 'beside')
     const box = (await node.boundingBox())!
-    const area = await unobstructedArea(page)
+    const area = await unobstructedArea(page, 'beside')
     expect(box.x).toBeGreaterThanOrEqual(area.x)
     expect(box.y).toBeGreaterThanOrEqual(area.y)
     expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width)

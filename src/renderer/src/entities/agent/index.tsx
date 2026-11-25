@@ -1,7 +1,7 @@
-import { AGENT_ENTITY, type AgentConfig } from '@shared/builtinEntities'
-import type { Canvas } from '@shared/domain'
+import { AGENT_ENTITY, PASEO_AGENT_KIND, type AgentConfig } from '@shared/builtinEntities'
+import type { Canvas, CanvasNode } from '@shared/domain'
 import { defineEntityRenderer } from '../registry'
-import type { EntityMenuAction, EntityMenuContext } from '../types'
+import type { EntityHost, EntityMenuAction, EntityMenuContext } from '../types'
 import { AgentBody } from './AgentBody'
 import { AgentCreateForm } from './AgentCreateForm'
 import { AgentsPane } from './AgentsPane'
@@ -15,16 +15,45 @@ import { icons } from '../../ui/icons'
 // permissions, provider sub-agents, and rich conversation artifacts.
 
 // The agent node this node was expanded from (a Paseo child or a provider sub-agent), or null.
-function ownerOf(canvas: Canvas, nodeId: string): string | null {
+function ownerOf(canvas: Canvas, nodeId: string): CanvasNode | null {
   const edge = canvas.edges.find((candidate) => candidate.relation === 'child' && candidate.toNodeId === nodeId)
   if (!edge || edge.origin !== 'delegated') return null
-  return canvas.nodes.some((candidate) => candidate.id === edge.fromNodeId && candidate.entityType === AGENT_ENTITY) ? edge.fromNodeId : null
+  return canvas.nodes.find((candidate) => candidate.id === edge.fromNodeId && candidate.entityType === AGENT_ENTITY) ?? null
 }
 
-function menuActions({ node, host }: EntityMenuContext<AgentConfig>): EntityMenuAction[] {
-  const handle = agentNodeHandles.get(node.id)
-  const runtime = handle?.runtime ?? null
-  const notify = handle?.notify ?? ((message: string) => console.error(message))
+// A Paseo-managed agent, as opposed to a provider-native sub-agent, which Paseo cannot archive.
+function isPaseoAgent(node: CanvasNode): boolean {
+  return node.resourceRef?.provider === 'paseo' && node.resourceRef.kind === PASEO_AGENT_KIND
+}
+
+function notifier(nodeId: string): (message: string) => void {
+  return agentNodeHandles.get(nodeId)?.notify ?? ((message: string) => console.error(message))
+}
+
+// Removing a delegated node returns the agent to its owner's list; the agent itself keeps running in Paseo.
+function collapseIntoOwner(node: CanvasNode, host: EntityHost): void {
+  void host.execute({ type: 'removeNode', nodeId: node.id })
+}
+
+// What closing the agent's tab does in Paseo: archive the agent, asking first while it runs, as Paseo does.
+async function closeAgent(node: CanvasNode, host: EntityHost): Promise<void> {
+  const runtime = agentNodeHandles.get(node.id)?.runtime ?? null
+  if (runtime && (runtime.activity === 'running' || runtime.activity === 'starting')) {
+    const confirmed = await host.confirm({
+      title: `Close ${node.title}?`,
+      message: <p>This agent is still running. Closing it archives it in Paseo, which stops it, and removes its node.</p>,
+      confirmLabel: 'Close agent',
+      danger: true
+    })
+    if (!confirmed) return
+  }
+  const result = await window.spadeHost.agents.close(node.id)
+  if (!result.ok) notifier(node.id)(`Could not close the agent: ${result.error.message}`)
+}
+
+function menuActions({ node, canvas, host }: EntityMenuContext<AgentConfig>): EntityMenuAction[] {
+  const runtime = agentNodeHandles.get(node.id)?.runtime ?? null
+  const notify = notifier(node.id)
   const actions: EntityMenuAction[] = []
   if (runtime && (runtime.activity === 'running' || runtime.activity === 'starting')) {
     actions.push({
@@ -38,13 +67,11 @@ function menuActions({ node, host }: EntityMenuContext<AgentConfig>): EntityMenu
       }
     })
   }
-  if (handle && ownerOf(handle.getCanvas(), node.id) !== null) {
-    // Removing the node returns the agent to its owner's list; the agent itself keeps running in Paseo.
-    actions.push({
-      id: 'collapse-into-owner',
-      label: 'Collapse into owner',
-      onSelect: () => void host.execute({ type: 'removeNode', nodeId: node.id })
-    })
+  if (ownerOf(canvas, node.id) !== null) {
+    actions.push({ id: 'collapse-into-owner', label: 'Collapse into owner', onSelect: () => collapseIntoOwner(node, host) })
+  }
+  if (isPaseoAgent(node)) {
+    actions.push({ id: 'close-agent', label: 'Close agent', onSelect: () => void closeAgent(node, host) })
   }
   const agentId = runtime?.agentId ?? node.resourceRef?.id
   if (agentId) {
@@ -61,6 +88,16 @@ function menuActions({ node, host }: EntityMenuContext<AgentConfig>): EntityMenu
   return actions
 }
 
+// ✕ on a delegated child sends it back to its owner's list, as closing a sub-agent's tab in Paseo only closes
+// the tab. ✕ on any other agent closes it.
+function closeAction({ node, canvas, host }: EntityMenuContext<AgentConfig>): EntityMenuAction | null {
+  const owner = ownerOf(canvas, node.id)
+  if (owner !== null) {
+    return { id: 'collapse-into-owner', label: `Close into ${owner.title}'s list`, onSelect: () => collapseIntoOwner(node, host) }
+  }
+  return isPaseoAgent(node) ? { id: 'close-agent', label: 'Close agent', onSelect: () => void closeAgent(node, host) } : null
+}
+
 export const agentRenderer = defineEntityRenderer<AgentConfig>({
   type: AGENT_ENTITY,
   icon: icons.agent,
@@ -68,5 +105,6 @@ export const agentRenderer = defineEntityRenderer<AgentConfig>({
   Status: AgentStatus,
   CreateForm: AgentCreateForm,
   Drawer: AgentsPane,
-  menuActions
+  menuActions,
+  closeAction
 })

@@ -1,7 +1,8 @@
 import type { ComponentType } from 'react'
 import type { CanvasCommand, CanvasCommandResponse, NodeSeed } from '@shared/commands'
-import type { CanvasNode, ChildOrigin, Project, SourceArtifact } from '@shared/domain'
+import type { Canvas, CanvasNode, ChildOrigin, Project, SourceArtifact } from '@shared/domain'
 import type { Icon } from '../ui/icons'
+import type { ConfirmOptions } from '../ui/prompts'
 
 // The contract between SPADE's generic node wrapper and an entity's renderer (plan §5.5, §6).
 // The wrapper owns chrome, dragging, sizing, menus, and activation; the renderer owns only the body.
@@ -38,6 +39,8 @@ export type EntityHost = {
   setStatus(status: NodeStatus | null): void
   // Shows the user a dismissible error notice, for failures of entity actions.
   notify(message: string): void
+  // Asks the user to confirm an action; resolves false when they cancel.
+  confirm(options: ConfirmOptions): Promise<boolean>
 }
 
 export type EntityBodyProps<Config = unknown> = {
@@ -92,6 +95,8 @@ export type EntityMenuContext<Config = unknown> = {
   node: CanvasNode
   config: Config
   project: Project
+  // The node's canvas, as last pushed.
+  canvas: Canvas
   host: EntityHost
 }
 
@@ -108,4 +113,6 @@ export type EntityRendererDefinition<Config = unknown> = {
   Drawer?: ComponentType<EntityDrawerProps<Config>>
   // Entity-specific entries shown above the generic entries in the node menu.
   menuActions?(context: EntityMenuContext<Config>): EntityMenuAction[]
+  // The header's close button (✕) for this node, or null for none. Omitted: the type's nodes have none.
+  closeAction?(context: EntityMenuContext<Config>): EntityMenuAction | null
 }

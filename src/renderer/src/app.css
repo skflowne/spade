@@ -979,6 +979,11 @@ legend {
   text-transform: uppercase;
 }
 
+.spade-node__hidden {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .spade-node__status {
   display: flex;
   flex: none;
@@ -995,13 +1000,6 @@ legend {
   align-items: center;
   gap: var(--cr-space-1);
   cursor: default;
-}
-
-.spade-node__branch--hidden {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
-  font: 700 var(--cr-text-xs) var(--mono);
-  font-variant-numeric: tabular-nums;
 }
 
 /* A side drawer hangs outside the node's right edge, at the node's height; the node itself never resizes.
@@ -1850,21 +1848,6 @@ kbd {
 .spade-node__header:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.spade-node__related {
-  grid-auto-flow: column;
-  gap: var(--cr-space-1);
-}
-
-.spade-node__related--shared {
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  color: var(--accent);
-}
-
-.spade-node__reference-count {
-  font: 700 var(--cr-text-xs) var(--mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .spade-node__agent-change {

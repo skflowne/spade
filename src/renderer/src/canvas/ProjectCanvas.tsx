@@ -19,6 +19,7 @@ import {
 } from '@xyflow/react'
 import type { CanvasCommand } from '@shared/commands'
 import type { Canvas, CanvasNode, Point, Project, Rect, Size, Viewport } from '@shared/domain'
+import { presentedSize } from '@shared/layout'
 import { entities } from '../entities'
 import type { SpawnRequest } from '../entities/types'
 import { useAgentDirectory, useCanvas, useSession, useSpadeStore } from '../store/hooks'
@@ -39,22 +40,22 @@ import {
 } from './CanvasContext'
 import { CanvasSidebar } from './CanvasSidebar'
 import { REFERENCE_EDGE_TYPE, ReferenceEdge, type ReferenceEdgeData } from './edges/ReferenceEdge'
-import { DRAG_HANDLE_CLASS, EntityNode, type EntityFlowNode } from './EntityNode'
+import { DRAG_HANDLE_CLASS, EntityNode, MIN_RESIZE_SIZE, type EntityFlowNode } from './EntityNode'
 import { canvasOverlays, canvasSidePanels } from './extensions'
 import { useAgentChanges } from './markers/useAgentChanges'
 import { canvasIndex } from './model/canvasIndex'
 import { currentFocus, EMPTY_FOCUS_HISTORY, pushFocus, stepFocus, type FocusHistory } from './model/focusHistory'
 import { overviewTitleScale } from './model/levelOfDetail'
 import { relatedTarget } from './model/relatedNodes'
-import { canvasShortcut } from './model/shortcuts'
+import { canvasShortcut, type NodeViewAction } from './model/shortcuts'
 import { focusNodeHeader, isOnNodeHeader } from './nodeFocus'
-import { overviewBand } from './overview/CanvasMiniMap'
+import { overviewSize } from './overview/CanvasMiniMap'
 import { paneMenuItems } from './paneMenu'
 import { MoveDialog } from './spawn/MoveDialog'
 import { SpawnDialog, type SpawnDialogMode } from './spawn/SpawnDialog'
 import { SpawnRequests, type SpawnEntry } from './spawn/spawnRequests'
 import { bodyShown, branchMoves, canvasView, type CanvasView, type EdgeView, type NodeView } from './viewModel'
-import { FOCUS_MARGIN, focusViewport, type FocusMode } from './viewportMath'
+import { FOCUS_MARGIN, focusViewport, readableRect, type FocusMode } from './viewportMath'
 
 const ZOOM_LIMITS = { minZoom: 0.1, maxZoom: 2 }
 const FIT_PADDING = 0.08
@@ -194,6 +195,17 @@ function CanvasSurface({
     setResync((count) => count + 1)
   }
 
+  // A new rect for one node, shown at once and kept until the record catches up or a command fails.
+  const commitRect = (nodeId: string, rect: Rect): void => {
+    const size = { width: Math.round(rect.width), height: Math.round(rect.height) }
+    pending.current.sizes.set(nodeId, size)
+    void execute({ type: 'resizeNode', nodeId, size }).then((response) => {
+      if (!response.ok) clearPending([nodeId])
+    })
+    void commitMoves([{ nodeId, position: { x: rect.x, y: rect.y } }])
+    setResync((count) => count + 1)
+  }
+
   const commitMoves = async (moves: Array<{ nodeId: string; position: Point }>): Promise<void> => {
     const byId = canvasIndex(latest.current.canvas).byId
     const changed = moves
@@ -233,23 +245,25 @@ function CanvasSurface({
   const { minimap } = useSession()
   const fitViewOptions = useMemo<FitViewOptions>(
     () => ({
-      padding: { x: FIT_PADDING, top: FIT_PADDING, bottom: `${overviewBand(minimap) + FOCUS_MARGIN}px` },
+      padding: { x: FIT_PADDING, top: FIT_PADDING, bottom: `${overviewSize(minimap).height + FOCUS_MARGIN}px` },
       maxZoom: 1
     }),
     [minimap]
   )
 
-  const pendingFocus = useRef<{ nodeId: string; mode: FocusMode } | null>(null)
+  const screenSize = useCallback((): Size | null => {
+    const element = container.current
+    return element ? { width: element.clientWidth, height: element.clientHeight } : null
+  }, [])
+  // With a rect, the node is being given that rect: focus frames it rather than the one the record still has.
+  const pendingFocus = useRef<{ nodeId: string; mode: FocusMode; rect?: Rect } | null>(null)
   // Focusing centers in the area the overview leaves free.
   const focusRect = useCallback(
     (rect: Rect, mode: FocusMode = 'readable') => {
-      const element = container.current
-      if (!element) return
-      const screen = { width: element.clientWidth, height: element.clientHeight }
-      const covered = { bottom: overviewBand(minimap) }
-      void flow.setViewport(focusViewport(rect, screen, mode, ZOOM_LIMITS, covered))
+      const screen = screenSize()
+      if (screen) void flow.setViewport(focusViewport(rect, screen, mode, ZOOM_LIMITS, overviewSize(minimap)))
     },
-    [flow, minimap]
+    [flow, minimap, screenSize]
   )
   const tryFocus = useCallback(() => {
     const target = pendingFocus.current
@@ -257,21 +271,21 @@ function CanvasSurface({
     const node = latest.current.view.nodes.find((candidate) => candidate.id === target.nodeId)
     if (!node) return
     pendingFocus.current = null
-    focusRect({ ...node.position, ...node.size }, target.mode)
+    focusRect(target.rect ?? { ...node.position, ...node.size }, target.mode)
     selectNode(node.id)
   }, [focusRect, selectNode])
   useEffect(tryFocus, [view, tryFocus])
 
   // Every focus move goes through here; only explicit moves (not back/forward) are recorded in the history.
   const navigate = useCallback(
-    (nodeId: string, mode: FocusMode, record: boolean) => {
+    (nodeId: string, mode: FocusMode, record: boolean, rect?: Rect) => {
       const index = canvasIndex(latest.current.canvas)
       const node = index.byId.get(nodeId)
       if (node?.archived) return
       if (node) {
         for (const ancestor of index.collapsingAncestorsOf(nodeId)) void execute({ type: 'expandBranch', nodeId: ancestor })
       }
-      pendingFocus.current = { nodeId, mode }
+      pendingFocus.current = { nodeId, mode, ...(rect ? { rect } : {}) }
       setCurrentNodeId(nodeId)
       if (record) setHistory((current) => pushFocus(current, nodeId))
       tryFocus()
@@ -280,6 +294,39 @@ function CanvasSurface({
   )
 
   focusCreated.current = (nodeId) => navigate(nodeId, 'readable', true)
+
+  const viewNode = (nodeId: string, action: NodeViewAction): void => {
+    if (action === 'fit' || action === 'full-height') {
+      navigate(nodeId, action, true)
+      return
+    }
+    const record = canvasIndex(latest.current.canvas).byId.get(nodeId)
+    if (!record || record.archived) return
+    if (action === 'restore') {
+      const rect = store.takePreFocusRect(nodeId)
+      if (!rect) return
+      commitRect(nodeId, rect)
+      navigate(nodeId, 'readable', true, rect)
+      return
+    }
+    const screen = screenSize()
+    if (record.collapsed || !screen) {
+      navigate(nodeId, 'readable', true)
+      return
+    }
+    const definition = entities.has(record.entityType) ? entities.resolve(record.entityType) : null
+    const current = {
+      ...(pending.current.positions.get(nodeId) ?? record.position),
+      ...(pending.current.sizes.get(nodeId) ?? presentedSize(record, definition))
+    }
+    const rect = readableRect(current, screen, MIN_RESIZE_SIZE, overviewSize(minimap))
+    store.rememberPreFocusRect(nodeId, current)
+    commitRect(nodeId, rect)
+    navigate(nodeId, 'readable', true, rect)
+  }
+  // Read by the keyboard handler and the actions, which outlive renders.
+  const viewNodeRef = useRef(viewNode)
+  viewNodeRef.current = viewNode
 
   const stepHistory = useCallback(
     (step: -1 | 1) => {
@@ -322,6 +369,10 @@ function CanvasSurface({
       }
       const from = latest.current.currentNodeId
       if (from === null) return
+      if (shortcut.kind === 'node-view') {
+        viewNodeRef.current(from, shortcut.action)
+        return
+      }
       const target = relatedTarget(canvasIndex(latest.current.canvas), from, shortcut.direction)
       if (target === null) return
       const onHeader = isOnNodeHeader(document.activeElement)
@@ -346,6 +397,7 @@ function CanvasSurface({
       focusNode(nodeId, mode = 'readable') {
         navigate(nodeId, mode, true)
       },
+      viewNode: (nodeId, action) => viewNodeRef.current(nodeId, action),
       focusRect,
       fitAll() {
         void flow.fitView({ ...fitViewOptions, minZoom: ZOOM_LIMITS.minZoom })
@@ -391,18 +443,11 @@ function CanvasSurface({
       pickNode,
       setActiveNode: setActiveNodeId,
       finishResize(nodeId, rect) {
-        const record = canvasIndex(latest.current.canvas).byId.get(nodeId)
-        if (!record) return
-        const size = { width: Math.round(rect.width), height: Math.round(rect.height) }
-        pending.current.sizes.set(nodeId, size)
-        void execute({ type: 'resizeNode', nodeId, size }).then((response) => {
-          if (!response.ok) clearPending([nodeId])
-        })
-        void commitMoves([{ nodeId, position: { x: rect.x, y: rect.y } }])
+        if (canvasIndex(latest.current.canvas).byId.has(nodeId)) commitRect(nodeId, rect)
       },
       openContextMenu: setContextMenu
     }
-    // commitMoves and clearPending only touch refs and stable setters.
+    // commitRect, commitMoves, and clearPending only touch refs and stable setters.
   }, [execute, focusRect, navigate, stepHistory, flow, fitViewOptions, spawns, store, prompts])
 
   // --- Dragging ---
@@ -616,7 +661,8 @@ function syncNodes(
     }
 
     if (old && (old.dragging || old.resizing || carried?.has(entry.id))) return { ...old, data: { record, view: entry } }
-    if (old && old.data.record === record && sameNodeView(old.data.view, entry) && !pending.positions.has(entry.id)) {
+    const unchanged = old && old.data.record === record && sameNodeView(old.data.view, entry)
+    if (unchanged && !pending.positions.has(entry.id) && !pending.sizes.has(entry.id)) {
       return old
     }
     const position = pending.positions.get(entry.id) ?? entry.position
