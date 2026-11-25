@@ -145,6 +145,10 @@ function CanvasSurface({
   }, [])
 
   const [initialViewport] = useState(canvas.viewport)
+  // Decided once, when the canvas opens. React Flow re-arms its fit whenever this prop turns true and runs it on
+  // the next node measurement, so a canvas that opened empty would jump to a fit at an arbitrary later moment,
+  // overriding the user's focus moves.
+  const [fitOnOpen] = useState(canvas.viewport === null && canvas.nodes.length > 0)
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
   const [spawn, setSpawn] = useState<SpawnEntry<SpawnDialogMode> | null>(null)
@@ -516,7 +520,7 @@ function CanvasSurface({
                         pendingViewport.current = { viewport, timer: setTimeout(flushViewport, VIEWPORT_SAVE_DELAY_MS) }
                       }}
                       defaultViewport={initialViewport ?? undefined}
-                      fitView={initialViewport === null && canvas.nodes.length > 0}
+                      fitView={fitOnOpen}
                       fitViewOptions={fitViewOptions}
                       minZoom={ZOOM_LIMITS.minZoom}
                       maxZoom={ZOOM_LIMITS.maxZoom}

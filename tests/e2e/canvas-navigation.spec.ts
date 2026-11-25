@@ -293,6 +293,34 @@ test('focuses a node larger than the free canvas area clear of the minimap and t
   }
 })
 
+test('nodes arriving on a canvas opened empty never move the view: it stays where it was or where focus put it', async () => {
+  const spade = await launchWithProject()
+  const { page } = spade
+  // React Flow measures a new node and applies a pending fit within the frames after it renders.
+  const settled = async (title: string): Promise<void> => {
+    await expect(canvasNode(page, title)).toBeVisible()
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  }
+  try {
+    const opened = await renderedViewport(page)
+    await seed(page, 'First', { seed: { position: { x: 0, y: 0 } } })
+    await settled('First')
+    await seed(page, 'Far', { seed: { position: { x: 2400, y: 1600 } } })
+    await settled('Far')
+    expect(await renderedViewport(page)).toEqual(opened)
+
+    await searchInput(page).fill('Far')
+    await page.keyboard.press('Enter')
+    await expectCentered(page, 'Far')
+    const focused = await renderedViewport(page)
+    await seed(page, 'Later', { seed: { position: { x: -2400, y: -1600 } } })
+    await settled('Later')
+    expect(await renderedViewport(page)).toEqual(focused)
+  } finally {
+    await spade.app.close()
+  }
+})
+
 test('moves back and forward through explicit focus moves', async () => {
   test.setTimeout(90_000)
   const spade = await launchWithProject()
