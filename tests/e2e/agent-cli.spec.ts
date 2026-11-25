@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,6 +8,7 @@ import { runCli } from '../../src/cli/runCli'
 import { createControlServer, type ControlServer, type ControlServerInfo } from '../../src/main/control'
 import type { Actor } from '../../src/shared/domain'
 import { agentSeed, FakeAgentService, FakeGateway, noteSeed } from '../control-fakes'
+import { electronExecutable, platformLaunchers } from '../launchers'
 
 const run = promisify(execFile)
 const skillPath = resolve('resources/skills/spade-canvas/SKILL.md')
@@ -51,7 +52,7 @@ async function world(): Promise<World> {
     entities: gateway.entities,
     dataDirectory,
     cliScriptPath: builtCli,
-    executablePath: process.execPath,
+    executablePath: electronExecutable,
     identityLookup: { timeoutMs: 200, intervalMs: 20 }
   })
   servers.push(server)
@@ -364,44 +365,28 @@ test('skill prints the bundled skill without contacting SPADE', async () => {
   expect(result.stdout).toMatch(/^---\nname: spade-canvas\n/)
 })
 
-test('the built CLI runs under plain node and through the launcher shim, with the skill embedded', async () => {
+test('the built CLI runs under plain node and through every launcher of the platform, with the skill embedded', async () => {
   const help = await run(process.execPath, [builtCli, 'help'])
   expect(help.stdout).toContain('Usage: spade <command>')
 
   const skill = await run(process.execPath, [builtCli, 'skill'])
   expect(skill.stdout.trimEnd()).toBe((await readFile(skillPath, 'utf8')).trimEnd())
 
-  const { agentEnv, info, lead, sketch, gateway } = await world()
+  const { agentEnv, server, lead, sketch, gateway } = await world()
   const whoami = await run(process.execPath, [builtCli, 'whoami', '--json'], { env: { ...process.env, ...agentEnv } })
   expect(JSON.parse(whoami.stdout).node.id).toBe(lead)
 
-  if (process.platform !== 'win32') {
-    const shimEnv = { ...process.env, SPADE_CONTROL_FILE: undefined, PASEO_AGENT_ID: 'agent-lead' }
-    const throughShim = await run(info.shimPath, ['whoami', '--json'], { env: shimEnv })
-    expect(JSON.parse(throughShim.stdout).node.id).toBe(lead)
+  // The launchers run the real Electron executable, so this also proves its Node mode.
+  const env = { ...process.env, SPADE_CONTROL_FILE: undefined, ELECTRON_RUN_AS_NODE: undefined, PASEO_AGENT_ID: 'agent-lead' }
+  for (const launcher of platformLaunchers(server.paths, env)) {
+    const identity = await launcher.run(['whoami', '--json'])
+    expect(identity, launcher.shell).toMatchObject({ code: 0, stderr: '' })
+    expect(JSON.parse(identity.stdout).node.id, launcher.shell).toBe(lead)
 
     // Free text piped through the launcher reaches SPADE untouched.
-    const title = `Quote " & | > %PATH% $HOME \`x\` 'q'`
-    const piped = await runWithStdin(info.shimPath, ['rename', sketch, '-'], `${title}\n`, shimEnv)
-    expect(piped.code).toBe(0)
-    expect(gateway.node(sketch).title).toBe(title)
+    const title = `Quote " & | > %PATH% $HOME \`x\` 'q' é (${launcher.shell})`
+    const piped = await launcher.run(['rename', sketch, '-'], `${title}\n`)
+    expect(piped, launcher.shell).toMatchObject({ code: 0, stderr: '' })
+    expect(gateway.node(sketch).title, launcher.shell).toBe(title)
   }
 })
-
-function runWithStdin(
-  command: string,
-  args: string[],
-  input: string,
-  env: NodeJS.ProcessEnv
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, { env })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
-    child.on('error', reject)
-    child.on('close', (code) => resolvePromise({ code, stdout, stderr }))
-    child.stdin.end(input)
-  })
-}

@@ -1,4 +1,4 @@
-import { posixPath, powershellQuote, shellQuote, type ShimPaths } from './shims'
+import { launcherCommands, type ShimPaths } from './shims'
 
 export type AgentInstructionsInput = {
   // The agent's own canvas node.
@@ -13,7 +13,8 @@ export type AgentInstructionsInput = {
 // agents get none. The skill itself is fetched on demand with `<shim> skill`, so nothing is written into the
 // project directory or provider-specific configuration.
 export function formatAgentInstructions(input: AgentInstructionsInput): string {
-  const bash = posixCommand(posixPath(input.shims.posixShim))
+  const launchers = launcherCommands(input.shims)
+  const bash = launchers.posix
   const lines = [
     `You are running inside SPADE, a canvas that maps this work as nodes and trees. Your own node is ${input.nodeId} in project "${oneLine(input.projectName)}".`
   ]
@@ -22,8 +23,8 @@ export function formatAgentInstructions(input: AgentInstructionsInput): string {
     lines.push(
       'You can read and change that canvas with the SPADE CLI; use the launcher for your shell:',
       `- bash-like shells (Git Bash): ${bash} <command>`,
-      `- PowerShell: & ${powershellQuote(input.shims.powershellShim)} <command>`,
-      `- cmd.exe only: "${input.shims.windowsShim}" <command> (cmd.exe re-reads quotes, &, |, > and %: pass any free text through stdin with "-")`
+      `- PowerShell: ${launchers.powershell} <command>`,
+      `- cmd.exe only: ${launchers.cmd} <command> (cmd.exe re-reads quotes, &, |, > and %: pass any free text through stdin with "-")`
     )
   } else {
     lines.push(`You can read and change that canvas with the SPADE CLI: ${bash} <command>.`)
@@ -34,10 +35,6 @@ export function formatAgentInstructions(input: AgentInstructionsInput): string {
     "Agents you start, with `spawn agent` or Paseo's own tools, are owned by you and listed under you; message them with Paseo's tools."
   )
   return lines.join('\n')
-}
-
-function posixCommand(path: string): string {
-  return /^[A-Za-z0-9_./-]+$/.test(path) ? path : shellQuote(path)
 }
 
 function oneLine(text: string): string {

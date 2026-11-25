@@ -1027,7 +1027,7 @@ const defaultConversationExpansion = {
 <li>Acceptable active-node budget for webview and conversation renderers on a large canvas. Today at most 12 web page guests per canvas stay live.</li>
 <li>Long-duration <code>&lt;webview&gt;</code> stability and downloads (refused for now).</li>
 <li>Mapped network drives. A mapped drive letter cannot be told apart from a local drive, so the network-path rule (§7.1) does not cover it.</li>
-<li>Packaged-build behavior of the CLI launchers. They run the application executable with <code>ELECTRON_RUN_AS_NODE</code>, which a packaged build only honors with Electron's <code>RunAsNode</code> fuse enabled, and the CLI script must stay readable outside an asar archive. There is no packaged build yet, and none of the Windows launchers (<code>spade</code> under Git Bash, <code>spade.ps1</code>, <code>spade.cmd</code>) has been run on Windows.</li>
+<li>Packaged-build behavior of the CLI launchers. They run the application executable with <code>ELECTRON_RUN_AS_NODE</code>, which a packaged build only honors with Electron's <code>RunAsNode</code> fuse enabled, and the CLI script must stay readable outside an asar archive. There is no packaged build yet. The Windows launchers (<code>spade</code> under Git Bash, <code>spade.ps1</code>, <code>spade.cmd</code>) run in CI on Windows with the unpackaged Electron executable only.</li>
 <li>Per-agent credentials for the CLI. Today it trusts the caller's <code>PASEO_AGENT_ID</code>, so a forged identity is not detected (§4.6).</li>
 <li>Undo for agent changes. Today they can only be reviewed, in the Activity panel and on recently changed nodes.</li>
 <li>Storing HTML answers as artifact revisions (§11).</li>
