@@ -131,6 +131,13 @@ test('renders every conversation item kind', async () => {
 
     const panes = log.getByTestId('conversation-pane')
     await expect(panes).toHaveCount(7)
+    // Thinking, the tool calls, and the task list between two messages form one indented secondary group.
+    const steps = log.getByRole('group', { name: 'Agent steps' })
+    await expect(steps).toHaveCount(1)
+    await expect(steps.getByTestId('conversation-pane')).toHaveCount(7)
+    await expect(steps.locator('[data-item-kind="todo"]')).toHaveCount(1)
+    const answerBox = (await log.getByRole('article', { name: 'Agent message' }).boundingBox())!
+    expect((await steps.boundingBox())!.x).toBeGreaterThan(answerBox.x)
     const shell = panes.and(page.locator('[data-tool-kind="shell"]'))
     await expect(shell).toContainText('$ npm test')
     await expect(shell).toContainText('12 passed')
@@ -151,6 +158,68 @@ test('renders every conversation item kind', async () => {
     )
   } finally {
     await session.app.close()
+  }
+})
+
+test('the conversation text size setting resizes every open conversation at once and leaves the chrome alone', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const conversationOf = (agentId: string): ConversationItem[] => [
+      items.user(`${agentId}-u`, 'Run the tests'),
+      items.tool(`${agentId}-s`, { toolKind: 'shell', name: 'Bash', summary: 'npm test', input: 'npm test', output: '12 passed' }),
+      items.assistant(`${agentId}-a`, 'All **12** tests pass.')
+    ]
+    const firstId = await seedAgent(session, 'First')
+    await showAgent(session, firstId, conversationOf('fake-1'))
+    const second = await execute(page, {
+      type: 'startTree',
+      node: {
+        entityType: 'agent',
+        config: { provider: 'claude', model: 'opus', mode: 'default', prompt: 'Start' },
+        title: 'Second',
+        resourceRef: { provider: 'paseo', kind: 'agent', id: 'fake-2' }
+      }
+    })
+    if (!second.ok || !second.nodeId) throw new Error(JSON.stringify(second))
+    await pushRuntime(app, runtimeFor(session.projectId, second.nodeId, { agentId: 'fake-2' }))
+    await setTimeline(app, second.nodeId, { epoch: 'e1', items: conversationOf('fake-2'), olderCursor: null })
+
+    const fontSize = (locator: Locator): Promise<string> => locator.evaluate((element) => getComputedStyle(element).fontSize)
+    const sizes = async (title: string): Promise<Record<string, string>> => {
+      const log = conversation(page, title)
+      return {
+        prose: await fontSize(log.locator('.rich-markdown')),
+        user: await fontSize(log.locator('.agent-message__text')),
+        output: await fontSize(log.locator('.agent-tool__output').first()),
+        label: await fontSize(log.locator('.agent-pane__label')),
+        chrome: await fontSize(nodeHeader(page, title))
+      }
+    }
+    await expect(conversation(page, 'Second').getByText('tests pass')).toBeVisible()
+    // Readable at 100% zoom by default: 15px prose, 13px code, 12px metadata; the chrome keeps its 13px.
+    const medium = { prose: '15px', user: '15px', output: '13px', label: '12px', chrome: '13px' }
+    expect(await sizes('First')).toEqual(medium)
+    expect(await sizes('Second')).toEqual(medium)
+
+    const settings = async (size: string): Promise<void> => {
+      await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Settings' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Settings' })
+      await dialog.getByRole('group', { name: 'Conversation text size' }).getByRole('radio', { name: size, exact: true }).check()
+      await dialog.getByRole('button', { name: 'Save' }).click()
+      await expect(dialog).toBeHidden()
+    }
+    await settings('Extra large')
+    const extraLarge = { prose: '18.75px', user: '18.75px', output: '16.25px', label: '15px', chrome: '13px' }
+    await expect.poll(() => sizes('First')).toEqual(extraLarge)
+    await expect.poll(() => sizes('Second')).toEqual(extraLarge)
+    expect((await appState(page)).settings.conversationTextSize).toBe('x-large')
+
+    // Metadata never drops below the 11px interface minimum.
+    await settings('Small')
+    await expect.poll(() => sizes('First')).toEqual({ prose: '13.125px', user: '13.125px', output: '11.375px', label: '11px', chrome: '13px' })
+  } finally {
+    await app.close()
   }
 })
 

@@ -58,7 +58,7 @@
 <tr><td><code>ResourceRef</code></td><td>The exact identity of a resource owned elsewhere that a node points at: <code>provider + kind + id</code>. Only agent nodes carry one, for a Paseo agent or a provider-native sub-agent. Note, image, and web page nodes have <code>null</code>; an image's path or asset ID and a page's URL live only in the node's config.</td></tr>
 <tr><td><code>Actor</code></td><td>Who issued a command: the user, an agent (its Paseo agent ID, plus its own node while it is expanded and <code>null</code> while it is collapsed into its owner's list), or SPADE itself.</td></tr>
 <tr><td><code>CanvasActivity</code></td><td>One attributed change: actor, command, summary, and affected nodes. A canvas keeps the newest 200.</td></tr>
-<tr><td><code>AppSettings</code></td><td>The last agent provider, model, and mode used (the saved default the UI offers, whose provider <code>spade spawn agent</code> also falls back to), conversation expansion defaults, and an optional Paseo daemon URL.</td></tr>
+<tr><td><code>AppSettings</code></td><td>The last agent provider, model, and mode used (the saved default the UI offers, whose provider <code>spade spawn agent</code> also falls back to), conversation expansion defaults, the conversation text size (small, medium, large, or extra large; medium by default), and an optional Paseo daemon URL.</td></tr>
 </tbody>
 </table>
 <p>Node types are entity definitions in <code>src/shared/builtinEntities.ts</code>: <code>note</code>, <code>agent</code>, <code>image</code>, and <code>webpage</code>. Each declares its config validation, a default and a collapsed size, and what an agent is told about it.</p>

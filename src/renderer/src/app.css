@@ -1358,6 +1358,17 @@ kbd {
   font-size: var(--cr-text-sm);
 }
 
+.settings-group--choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-4);
+}
+
+.settings-group--choices .settings-group__hint {
+  width: 100%;
+  margin-bottom: 0;
+}
+
 /* --- Toolbar additions --- */
 
 .canvas-toolbar__controls .cr-icon-button:disabled,
