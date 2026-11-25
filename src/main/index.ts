@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { createServices, prepareServices, type Services } from './composition'
 import { SpadeWorkspaceGateway } from './gateway'
 import { registerSpadeHostIpc } from './ipc'
@@ -71,6 +71,11 @@ function openWindow({ gateway, services }: Running): BrowserWindow {
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.once('ready-to-show', () => window.show())
+  // macOS keeps its application menu, which lives in the system menu bar and carries the editing shortcuts there.
+  if (process.platform !== 'darwin') {
+    window.removeMenu()
+    if (!app.isPackaged) bindDevelopmentShortcuts(window.webContents)
+  }
 
   if (process.env.ELECTRON_RENDERER_URL) {
     void window.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -78,6 +83,19 @@ function openWindow({ gateway, services }: Running): BrowserWindow {
     void window.loadFile(join(import.meta.dirname, '../renderer/index.html'))
   }
   return window
+}
+
+// The removed default menu also carried reload and devtools; Chromium keeps handling editing shortcuts in inputs.
+function bindDevelopmentShortcuts(contents: WebContents): void {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.control || input.alt || input.meta) return
+    const key = input.key.toLowerCase()
+    if (key === 'i' && input.shift) contents.toggleDevTools()
+    else if (key === 'r' && input.shift) contents.reloadIgnoringCache()
+    else if (key === 'r') contents.reload()
+    else return
+    event.preventDefault()
+  })
 }
 
 async function stop({ gateway, services }: Running): Promise<void> {
