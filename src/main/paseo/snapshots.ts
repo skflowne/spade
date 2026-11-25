@@ -24,6 +24,7 @@ export type PaseoAgentSnapshot = {
   provider: string
   model: string | null
   mode: string | null
+  thinkingOptionId: string | null
   // Paseo lifecycle status, or `archived`.
   status: string
   archivedAt: string | null
@@ -43,6 +44,9 @@ export function toAgentSnapshot(agent: PaseoAgent): PaseoAgentSnapshot {
     provider: agent.provider,
     model: agent.model ?? null,
     mode: agent.currentModeId ?? null,
+    // What the provider runs with; daemons that predate the effective option report only the one asked for.
+    thinkingOptionId:
+      agent.effectiveThinkingOptionId !== undefined ? agent.effectiveThinkingOptionId : (agent.thinkingOptionId ?? null),
     status: agent.archivedAt ? ARCHIVED_AGENT_STATUS : agent.status,
     archivedAt: agent.archivedAt ?? null,
     cwd: agent.cwd,
@@ -104,7 +108,14 @@ type ProviderSnapshotEntry = {
   label?: string
   error?: string
   defaultModeId?: string | null
-  models?: Array<{ id: string; label: string; isDefault?: boolean; isSelectable?: boolean }>
+  models?: Array<{
+    id: string
+    label: string
+    isDefault?: boolean
+    isSelectable?: boolean
+    thinkingOptions?: Array<{ id: string; label: string; isDefault?: boolean }>
+    defaultThinkingOptionId?: string
+  }>
   modes?: Array<{ id: string; label: string; description?: string }>
 }
 
@@ -119,7 +130,21 @@ export function toProviderInfo(entry: ProviderSnapshotEntry): AgentProviderInfo 
     error: entry.error ?? null,
     models: (entry.models ?? [])
       .filter((model) => model.isSelectable !== false)
-      .map((model) => ({ id: model.id, label: model.label, ...(model.isDefault ? { isDefault: true } : {}) })),
+      .map((model) => ({
+        id: model.id,
+        label: model.label,
+        ...(model.isDefault ? { isDefault: true } : {}),
+        ...(model.thinkingOptions && model.thinkingOptions.length > 0
+          ? {
+              thinkingOptions: model.thinkingOptions.map((option) => ({
+                id: option.id,
+                label: option.label,
+                ...(option.isDefault ? { isDefault: true } : {})
+              }))
+            }
+          : {}),
+        ...(model.defaultThinkingOptionId ? { defaultThinkingOptionId: model.defaultThinkingOptionId } : {})
+      })),
     modes: (entry.modes ?? []).map((mode) => ({
       id: mode.id,
       label: mode.label,

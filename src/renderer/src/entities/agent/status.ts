@@ -20,7 +20,7 @@ const ACTIVITY: Record<AgentActivity, Omit<AgentStatusView, 'description'>> = {
 }
 
 // "claude · opus · plan": what the agent runs as.
-export function runtimeIdentity(runtime: Pick<AgentRuntime, 'provider' | 'model' | 'mode'>): string {
+function runtimeIdentity(runtime: Pick<AgentRuntime, 'provider' | 'model' | 'mode'>): string {
   return [runtime.provider, runtime.model, runtime.mode].filter(Boolean).join(' · ')
 }
 

@@ -153,6 +153,8 @@ class FakeDriver {
   sendAgentMessage = async (...args: unknown[]) => { this.record('sendAgentMessage', ...args); return {} }
   cancelAgent = async (...args: unknown[]) => { this.record('cancelAgent', ...args) }
   setAgentMode = async (...args: unknown[]) => { this.record('setAgentMode', ...args); return null }
+  setAgentModel = async (...args: unknown[]) => { this.record('setAgentModel', ...args) }
+  setAgentThinkingOption = async (...args: unknown[]) => { this.record('setAgentThinkingOption', ...args); return null }
   archiveAgent = async (...args: unknown[]) => { this.record('archiveAgent', ...args); return { archivedAt: '2026-11-21T11:00:00.000Z' } }
   respondToPermission = async (...args: unknown[]) => { this.record('respondToPermission', ...args) }
   fetchAgentTimeline = async (...args: unknown[]) => {
@@ -418,6 +420,17 @@ test('lists providers for a directory after discovery settles', async () => {
         defaultModeId: 'default',
         models: [
           { provider: 'claude', id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true },
+          {
+            provider: 'claude',
+            id: 'claude-opus-4-5',
+            label: 'Opus',
+            description: 'Most capable',
+            thinkingOptions: [
+              { id: 'low', label: 'Low', description: 'Fast' },
+              { id: 'high', label: 'High', isDefault: true }
+            ],
+            defaultThinkingOptionId: 'high'
+          },
           { provider: 'claude', id: 'hidden', label: 'Hidden', isSelectable: false }
         ],
         modes: [{ id: 'default', label: 'Default', description: 'Asks first' }]
@@ -438,7 +451,18 @@ test('lists providers for a directory after discovery settles', async () => {
       available: true,
       status: 'ready',
       error: null,
-      models: [{ id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true }],
+      models: [
+        { id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true },
+        {
+          id: 'claude-opus-4-5',
+          label: 'Opus',
+          thinkingOptions: [
+            { id: 'low', label: 'Low' },
+            { id: 'high', label: 'High', isDefault: true }
+          ],
+          defaultThinkingOptionId: 'high'
+        }
+      ],
       modes: [{ id: 'default', label: 'Default', description: 'Asks first' }],
       defaultModeId: 'default'
     },
@@ -500,11 +524,14 @@ test('refuses to spawn on a provider that is not ready', async () => {
   await adapter.stop()
 })
 
-test('reads one agent exactly, with mode, archival, bounded permissions, and last error', async () => {
+test('reads one agent exactly, with mode, thinking, archival, bounded permissions, and last error', async () => {
   const driver = new FakeDriver()
   driver.agents.set('agent-1', agentRecord('agent-1', {
     labels: { 'paseo.parent-agent-id': ' parent-1 ' },
     currentModeId: 'acceptEdits',
+    // The option in effect wins over the one asked for.
+    thinkingOptionId: null,
+    effectiveThinkingOptionId: 'medium',
     status: 'error',
     lastError: 'Provider crashed',
     pendingPermissions: [
@@ -513,6 +540,8 @@ test('reads one agent exactly, with mode, archival, bounded permissions, and las
     ]
   }))
   driver.agents.set('agent-2', agentRecord('agent-2', { status: 'idle', archivedAt: '2026-11-21T11:00:00.000Z' }))
+  // A daemon that reports only the option asked for.
+  driver.agents.set('agent-3', agentRecord('agent-3', { thinkingOptionId: 'low' }))
   const { adapter } = await connectedAdapter(driver)
 
   const agent = await adapter.getAgent('agent-1')
@@ -526,6 +555,7 @@ test('reads one agent exactly, with mode, archival, bounded permissions, and las
     provider: 'claude',
     model: 'claude-haiku-4-5',
     mode: 'acceptEdits',
+    thinkingOptionId: 'medium',
     status: 'error',
     archivedAt: null,
     cwd: '/work/project',
@@ -541,7 +571,8 @@ test('reads one agent exactly, with mode, archival, bounded permissions, and las
     detail: 'rm -rf build'
   })
   expect(agent!.pendingPermissions[1].detail!.length).toBeLessThanOrEqual(AGENT_PERMISSION_DETAIL_LIMIT)
-  expect(archived).toMatchObject({ status: 'archived', archivedAt: '2026-11-21T11:00:00.000Z' })
+  expect(archived).toMatchObject({ status: 'archived', archivedAt: '2026-11-21T11:00:00.000Z', thinkingOptionId: null })
+  expect(await adapter.getAgent('agent-3')).toMatchObject({ thinkingOptionId: 'low' })
   expect(await adapter.getAgent('missing')).toBeNull()
   await adapter.stop()
 })
@@ -576,12 +607,14 @@ test('lists managed children only by their durable parent label, across pages an
   await adapter.stop()
 })
 
-test('prompts, interrupts, changes the mode, answers permissions, and archives through the daemon', async () => {
+test('prompts, interrupts, changes the mode, model and thinking, answers permissions, and archives through the daemon', async () => {
   const { adapter, driver } = await connectedAdapter()
 
   await adapter.sendPrompt('agent-1', 'Continue.')
   await adapter.interrupt('agent-1')
   await adapter.setAgentMode('agent-1', 'acceptEdits')
+  await adapter.setAgentModel('agent-1', 'claude-sonnet-4-5')
+  await adapter.setAgentThinkingOption('agent-1', 'high')
   await adapter.respondToPermission('agent-1', 'perm-1', 'allow')
   await adapter.respondToPermission('agent-1', 'perm-2', 'deny')
   const archivedAt = await adapter.archiveAgent('agent-1')
@@ -589,6 +622,8 @@ test('prompts, interrupts, changes the mode, answers permissions, and archives t
   expect(driver.callsOf('sendAgentMessage')).toEqual([['agent-1', 'Continue.']])
   expect(driver.callsOf('cancelAgent')).toEqual([['agent-1']])
   expect(driver.callsOf('setAgentMode')).toEqual([['agent-1', 'acceptEdits']])
+  expect(driver.callsOf('setAgentModel')).toEqual([['agent-1', 'claude-sonnet-4-5']])
+  expect(driver.callsOf('setAgentThinkingOption')).toEqual([['agent-1', 'high']])
   expect(driver.callsOf('respondToPermission')).toEqual([
     ['agent-1', 'perm-1', { behavior: 'allow' }],
     ['agent-1', 'perm-2', { behavior: 'deny', message: 'Denied in SPADE.' }]

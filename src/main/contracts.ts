@@ -103,6 +103,8 @@ export interface AgentService {
   // Agent-keyed operations, usable on a collapsed child from its owner's list.
   respondToAgentPermission(agentId: string, requestId: string, behavior: PermissionBehavior): Promise<void>
   setAgentMode(agentId: string, modeId: string): Promise<void>
+  setAgentModel(agentId: string, modelId: string): Promise<void>
+  setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void>
   // Expands a Paseo child of the owner node's agent into a delegated child node; returns the existing
   // node when it is already expanded there. Collapsing back is removing that node.
   expandChildAgent(ownerNodeId: string, agentId: string, actor: Actor): Promise<{ nodeId: string }>

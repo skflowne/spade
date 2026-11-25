@@ -102,6 +102,9 @@ export type SpadeHostBridge = {
     // Agent-keyed, so they work on a collapsed Paseo child from its owner's list.
     respondToAgentPermission(agentId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     setMode(agentId: string, modeId: string): Promise<Result>
+    // Model and thinking ids are the provider's, as `listProviders` reports them.
+    setModel(agentId: string, modelId: string): Promise<Result>
+    setThinking(agentId: string, thinkingOptionId: string): Promise<Result>
     // Expands a Paseo child into a delegated child node of `ownerNodeId`. Collapsing it back is the
     // `removeNode` canvas command on that node.
     expandChild(ownerNodeId: string, agentId: string): Promise<Result<{ nodeId: string }>>

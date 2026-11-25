@@ -110,6 +110,7 @@ export function agentRuntimeOf(input: {
       provider: config?.provider ?? 'unknown',
       model: config?.model ?? null,
       mode: config?.mode ?? null,
+      thinkingOptionId: null,
       title: null,
       status: 'unknown',
       activity: 'unknown',
@@ -126,6 +127,7 @@ export function agentRuntimeOf(input: {
     provider: snapshot.provider,
     model: snapshot.model,
     mode: snapshot.mode,
+    thinkingOptionId: snapshot.thinkingOptionId,
     title: snapshot.title,
     status: snapshot.status,
     // A missing agent runs nothing and can answer nothing.
@@ -159,6 +161,7 @@ export function providerSubagentRuntimeOf(input: {
     provider: parent?.provider ?? agentConfigOf(node)?.provider ?? 'unknown',
     model: null,
     mode: null,
+    thinkingOptionId: null,
     title: row ? (row.description ?? row.title) : null,
     status,
     activity: input.state === 'missing' ? 'closed' : subagentActivity(status),

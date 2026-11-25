@@ -2,10 +2,9 @@ import { expect, test } from '@playwright/test'
 import type { ConversationItem } from '../../src/shared/agents'
 import type { Artifact } from '../../src/shared/artifacts'
 import { agentEntity } from '../../src/shared/builtinEntities'
-import type { ConversationExpansionPreferences } from '../../src/shared/domain'
 import type { PathInfo } from '../../src/shared/ipc'
 import { decodeImageDataUrl, presentArtifact } from '../../src/renderer/src/entities/agent/artifactActions'
-import { effectiveExpansion, paneKindOf, withOverride } from '../../src/renderer/src/entities/agent/expansion'
+import { paneKindOf } from '../../src/renderer/src/entities/agent/expansion'
 import { splitMessage } from '../../src/renderer/src/entities/agent/messageSegments'
 import { conversationRows } from '../../src/renderer/src/entities/agent/conversationRows'
 import { NEGATIVE_RECHECK_MS, PathChecks, type PathCheck } from '../../src/renderer/src/entities/agent/pathChecks'
@@ -19,13 +18,9 @@ import {
 } from '../../src/renderer/src/entities/agent/conversationState'
 import { createAnswerSubmitter, formatSubmission } from '../../src/renderer/src/entities/agent/submission'
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
-import type { AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
-import {
-  childAttention,
-  collapsedDescendants,
-  modeLabel,
-  runTransitions
-} from '../../src/renderer/src/entities/agent/children'
+import type { AgentProviderInfo, AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
+import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
+import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
 
 const at = '2026-01-01T00:00:00.000Z'
@@ -117,13 +112,6 @@ test.describe('timeline merging', () => {
 })
 
 test.describe('conversation expansion', () => {
-  const global: ConversationExpansionPreferences = { toolCall: true, diff: true, html: true, thinking: false, read: false }
-
-  test('the per-conversation override wins over the global preference key by key', () => {
-    expect(effectiveExpansion(global, undefined)).toEqual(global)
-    expect(effectiveExpansion(global, { read: true, toolCall: false })).toEqual({ ...global, read: true, toolCall: false })
-  })
-
   test('each pane takes its type from the item', () => {
     expect(paneKindOf(tool('r', 'read'))).toBe('read')
     expect(paneKindOf(tool('e', 'edit', '@@ -1 +1 @@\n-a\n+b'))).toBe('diff')
@@ -133,18 +121,9 @@ test.describe('conversation expansion', () => {
     expect(paneKindOf(message('m', 'hi'))).toBeNull()
   })
 
-  test('an override equal to the global value is dropped so it keeps following the global value', () => {
-    expect(withOverride(undefined, 'read', true, global)).toEqual({ read: true })
-    expect(withOverride({ read: true }, 'read', false, global)).toBeUndefined()
-    expect(withOverride({ read: true }, 'thinking', true, global)).toEqual({ read: true, thinking: true })
-  })
-
-  test('the agent config keeps a valid override and rejects an invalid one', () => {
+  test('an agent config carries no expansion of its own: the global preference decides', () => {
     const base = { provider: 'claude', model: null, mode: null, prompt: null }
-    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual({ ...base, expansion: { read: true } })
-    expect(agentEntity.parseConfig({ ...base, expansion: {} })).toEqual(base)
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { read: 'yes' } })).toThrow('expansion.read')
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { everything: true } })).toThrow('expansion.everything')
+    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual(base)
   })
 })
 
@@ -506,6 +485,7 @@ test.describe('agent status', () => {
     provider: 'claude',
     model: 'opus',
     mode: 'plan',
+    thinkingOptionId: null,
     title: null,
     status: 'running',
     activity: 'running',
@@ -538,6 +518,44 @@ test.describe('agent status', () => {
     expect(lastAssistantExcerpt(items, 100)).toBe('Second line')
     expect(lastAssistantExcerpt([message('a', 'x'.repeat(20))], 10)).toBe(`${'x'.repeat(9)}…`)
     expect(lastAssistantExcerpt([tool('t', 'shell')], 10)).toBeNull()
+  })
+})
+
+test.describe('agent settings', () => {
+  const effort = [
+    { id: 'low', label: 'Low' },
+    { id: 'high', label: 'High', isDefault: true }
+  ]
+  const claude: AgentProviderInfo = {
+    id: 'claude',
+    label: 'Claude',
+    available: true,
+    status: 'ready',
+    error: null,
+    models: [
+      { id: 'haiku', label: 'Haiku' },
+      { id: 'opus', label: 'Opus', isDefault: true, thinkingOptions: effort, defaultThinkingOptionId: 'high' },
+      { id: 'sonnet', label: 'Sonnet', thinkingOptions: [] }
+    ],
+    modes: [],
+    defaultModeId: null
+  }
+
+  test('the agent runs the model Paseo reports, or the provider default when it reports none', () => {
+    expect(currentModel(claude, 'haiku')?.label).toBe('Haiku')
+    expect(currentModel(claude, null)?.label).toBe('Opus')
+    expect(currentModel(claude, 'unlisted')).toBeNull()
+    expect(currentModel(null, 'opus')).toBeNull()
+    expect(currentModel({ ...claude, models: [{ id: 'haiku', label: 'Haiku' }] }, null)).toBeNull()
+  })
+
+  test('thinking is offered only by a model with thinking options', () => {
+    expect(thinkingChoices(claude, 'opus')).toEqual(effort)
+    expect(thinkingChoices(claude, null)).toEqual(effort)
+    expect(thinkingChoices(claude, 'haiku')).toBeNull()
+    expect(thinkingChoices(claude, 'sonnet')).toBeNull()
+    expect(thinkingChoices(claude, 'unlisted')).toBeNull()
+    expect(thinkingChoices(null, 'opus')).toBeNull()
   })
 })
 
@@ -596,9 +614,13 @@ test.describe('Paseo children on their owner', () => {
 
   test('a mode shows its provider label, or its id when the provider does not list it', () => {
     const modes = [{ id: 'default', label: 'Always ask' }, { id: 'plan', label: 'Plan' }]
-    expect(modeLabel('plan', modes)).toBe('Plan')
-    expect(modeLabel('bypass', modes)).toBe('bypass')
-    expect(modeLabel('plan', null)).toBe('plan')
+    expect(choiceLabel('plan', modes)).toBe('Plan')
+    expect(choiceLabel('bypass', modes)).toBe('bypass')
+    expect(choiceLabel('plan', null)).toBe('plan')
+    // A reported value the provider does not list is still offered, so the selector shows it.
+    expect(choicesFor('bypass', modes)).toEqual([...modes, { id: 'bypass', label: 'bypass' }])
+    expect(choicesFor('plan', modes)).toEqual(modes)
+    expect(choicesFor(null, modes)).toEqual(modes)
   })
 
   test('provider modes are read once per connection and read again after a daemon switch or a reconnection', async () => {

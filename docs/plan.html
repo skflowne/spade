@@ -532,7 +532,8 @@
 <li>Uses Paseo normalized events rather than scraping terminal ANSI.</li>
 <li>Renders Markdown, code, Mermaid, tool calls, file reads, edits, shell commands, permission prompts and results.</li>
 <li>Tool calls and file reads use expandable panes.</li>
-<li>Supports prompts, interrupt/resume, model display, attention state, and the agent's mode, shown on the node and changed on the running agent. Modes are opaque provider IDs with Paseo's labels.</li>
+<li>Supports prompts, interrupt/resume, attention state, and the agent's model, thinking option, and mode, each shown on the node and changed on the running agent through Paseo; the node shows what Paseo reports afterwards, not what was picked. Models, thinking options, and modes are opaque provider IDs with Paseo's labels. Thinking is offered only when the agent's model has thinking options.</li>
+<li>The node is its conversation, with no bar above it. Under the conversation, the composer grows upward with its text up to a large share of the node and can be resized by dragging its top edge; under the composer, a compact row shows the provider (with the working directory as its tooltip), model, thinking option, and mode.</li>
 <li>Spawn from the UI: the user selects provider, model, mode, and prompt. The working directory is the project root. The mode default comes from a user setting; unattended runs depend on it. An agent the user creates from an agent node is placed next to it, not connected.</li>
 <li>An agent started by another agent, with <code>spade spawn agent</code> or Paseo's own tools, is Paseo's: it runs where Paseo places it, in its caller's directory, with the mode Paseo gives it. SPADE does not control that mode; it shows it and lets the user change it.</li>
 <li>Can spawn child nodes from any message, artifact, or the generic node chrome, using the tree mechanic (§4.6). The agent itself creates nodes through the agent CLI only when the user asks (§4.6).</li>
@@ -581,7 +582,7 @@
 <li><strong>Invariant:</strong> files are only revealed, never launched. Only <code>showItemInFolder</code> is used for files; <code>openPath</code> is used only for directories, so a path in a message can never execute a program.</li>
 </ul>
 <h4 id="conversation-expansion-preferences">Conversation expansion preferences</h4>
-<p>Conversation panels use configurable default expansion by event/content type, with global defaults and an optional per-conversation override.</p>
+<p>Conversation panels use configurable default expansion by event/content type. The preference is global, edited in Settings; a conversation has no expansion setting of its own.</p>
 <pre><code class="language-ts">type ConversationExpansionPreferences = {
   toolCall: boolean;
   diff: boolean;

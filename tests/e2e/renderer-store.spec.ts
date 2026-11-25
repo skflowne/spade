@@ -164,6 +164,7 @@ test.describe('agent runtimes', () => {
       provider: 'claude',
       model: null,
       mode: null,
+      thinkingOptionId: null,
       title: null,
       status: 'idle',
       activity: 'idle',

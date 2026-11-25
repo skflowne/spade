@@ -136,6 +136,12 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
       ),
     'agents.setMode': (agentId, modeId) =>
       result(() => agents.setAgentMode(args.id(agentId, 'agentId'), args.id(modeId, 'modeId'))),
+    'agents.setModel': (agentId, modelId) =>
+      result(() => agents.setAgentModel(args.id(agentId, 'agentId'), args.id(modelId, 'modelId'))),
+    'agents.setThinking': (agentId, thinkingOptionId) =>
+      result(() =>
+        agents.setAgentThinkingOption(args.id(agentId, 'agentId'), args.id(thinkingOptionId, 'thinkingOptionId'))
+      ),
     'agents.expandChild': (ownerNodeId, agentId) =>
       result(() => agents.expandChildAgent(args.id(ownerNodeId, 'ownerNodeId'), args.id(agentId, 'agentId'), USER)),
     'agents.refreshConnection': () => result(async () => ({ connection: await agents.refreshConnection() })),
