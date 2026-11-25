@@ -448,7 +448,10 @@ test('a collapsed image node opens at native size in one action, pans there, and
   expect(record.size).toEqual(resizes[0].size)
 
   // At 1:1 and centered: 100 image pixels are hidden on the left and the right.
-  await nodeBody(page, 'poster.png').click()
+  // The node is larger than the window: input goes to its visible top-left part.
+  const stage = canvasNode(page, 'poster.png').getByTestId('image-stage')
+  const visible = (await stage.boundingBox())!
+  await page.mouse.click(visible.x + 40, visible.y + 40)
   const zoom = canvasNode(page, 'poster.png').getByRole('toolbar', { name: 'Zoom', exact: true })
   await expect(zoom.getByTestId('image-zoom')).toHaveText('100%')
   const canvasZoom = (await renderedViewport(page)).zoom
@@ -457,15 +460,20 @@ test('a collapsed image node opens at native size in one action, pans there, and
   expect(before.width).toBeCloseTo(natural.width * canvasZoom, 0)
   expect(frame.x - before.x).toBeCloseTo(100 * canvasZoom, 0)
 
-  // Panning at native size moves the image under a still node, up to the image's edge. The node is larger than
-  // the window: the drag starts in its visible top-left part.
+  // Panning at native size moves the image under a still node, up to the image's edge.
+  const position = (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.position
   const start = { x: frame.x + 40, y: frame.y + 40 }
   await page.mouse.move(start.x, start.y)
   await page.mouse.down()
   await page.mouse.move(start.x + 300, start.y + 300, { steps: 5 })
   await page.mouse.up()
-  await expect.poll(async () => (await imageBox(page, 'poster.png')).x).toBeCloseTo(frame.x, 0)
-  expect((await imageBox(page, 'poster.png')).y).toBeCloseTo(frame.y, 0)
+  const offset = async (): Promise<{ x: number; y: number }> => {
+    const image = await imageBox(page, 'poster.png')
+    const current = (await stage.boundingBox())!
+    return { x: Math.round(image.x - current.x), y: Math.round(image.y - current.y) }
+  }
+  await expect.poll(offset).toEqual({ x: 0, y: 0 })
+  expect((await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.position).toEqual(position)
 
   // Back to the default size for the image's aspect ratio (plan §8: longest side 560).
   await nodeMenu(page, 'poster.png', 'Resize to fit')

@@ -613,7 +613,7 @@ const defaultConversationExpansion = {
 <li>Default size follows the image's aspect ratio within the legibility bounds in §8; the user can resize.</li>
 <li>Reloads when the file changes on disk. A missing or unreadable file shows an explicit state and keeps the node and its children. A network image outside the project root shows "not loaded" until the user clicks <code>Load</code> (§7.1).</li>
 <li>Decided in B4: each image file SPADE has described is watched by polling that file's status, never its directory, so watching survives editors that replace files and files that disappear and return. At most 256 files are watched; the least recently described stop first.</li>
-<li>Actions: reveal in Explorer, copy path, open full-size, spawn child (tree mechanic).</li>
+<li>Actions: reveal in Explorer, copy path, open full-size, zoom and pan, resize the node to the image or back to fit, spawn child (tree mechanic).</li>
 <li>Decided in SPADE-47: the node and its full-size view zoom the image around the cursor with the wheel or a pinch, pan it by dragging, and offer <code>Fit</code>, <code>1:1</code> (native pixels), and the current zoom. Inside the node this follows the interaction rule (§6) with no modifier key: the wheel zooms the canvas until the user activates the node, and the image after. The node menu resizes the node to the image's native size, limited to 1600×1200 of image area, with the image at 1:1 and panning for the rest, and back to the default fitted size (§8).</li>
 <li>Large images are decoded lazily and downscaled for display; memory use is bounded by the performance strategy (§12).</li>
 </ul>
