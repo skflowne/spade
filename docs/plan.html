@@ -601,7 +601,7 @@ const defaultConversationExpansion = {
 <ul>
 <li>An agent node's <code>Agents</code> pane, a drawer on the node's right edge that is closed by default, lists its Paseo children and its provider-native sub-agents. A header toggle counts them; header badges show the permission requests, errors, and unseen finished runs of collapsed descendants and open the pane.</li>
 <li>Each Paseo child row shows status, provider, model, mode, and its last error; its permissions are answered and its mode changed in the row. A collapsed child's own children are listed under it.</li>
-<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8) and centers it; <code>Collapse into owner</code> in the expanded node's menu removes it again.</li>
+<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8), clear of every open drawer, and centers it; <code>Collapse into owner</code> in the expanded node's menu removes it again.</li>
 <li>The agent/sub-agent structure is a view over Paseo and normal nodes and edges, not a second graph model.</li>
 <li>Provider-native sub-agents have no mode in Paseo. Each entry can open its conversation on demand as a <code>delegated</code> child; they are not placed on the canvas by default.</li>
 </ul>
@@ -662,6 +662,7 @@ const defaultConversationExpansion = {
 <li>A new root goes 240 right of the rightmost existing content, top-aligned with the topmost node.</li>
 <li>An agent created from an agent node starts a new tree beside that node: 240 to its right, top-aligned, sliding right past anything in the way.</li>
 <li>Archived nodes reserve no space.</li>
+<li>An open side drawer reserves its footprint beside its node: 360 wide, 6 past the node's right edge, as tall as the node's expanded footprint and at least 320. Later siblings, nodes sliding along a row, and new roots all keep clear of it, whoever spawns them. Which drawers are open is session-only window state; the renderer reports it to the main process, which passes it to placement.</li>
 <li>Centering a new node uses the canvas area the minimap leaves free (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>
 </ul>
