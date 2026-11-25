@@ -249,13 +249,19 @@ export function childFor(agentId: string, overrides: Partial<ChildAgentInfo> = {
 const at = '2026-01-01T00:00:00.000Z'
 
 export const items = {
-  user: (id: string, text: string, sender: { agentId: string; title: string | null } | null = null): ConversationItem => ({
+  user: (
+    id: string,
+    text: string,
+    sender: { agentId: string; title: string | null } | null = null,
+    messageId: string | null = null
+  ): ConversationItem => ({
     id,
     timestamp: at,
     kind: 'user-message',
     text,
     images: [],
-    sender
+    sender,
+    messageId
   }),
   assistant: (id: string, text: string): ConversationItem => ({ id, timestamp: at, kind: 'assistant-message', text, images: [] }),
   thinking: (id: string, text: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text }),

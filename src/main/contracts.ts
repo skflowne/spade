@@ -4,7 +4,8 @@ import type {
   AgentTimelinePage,
   AgentTimelineQuery,
   PaseoConnection,
-  PermissionBehavior
+  PermissionBehavior,
+  PromptInput
 } from '../shared/agents'
 import type { ImageSource } from '../shared/builtinEntities'
 import type { CanvasCommand, CanvasCommandOutcome } from '../shared/commands'
@@ -83,7 +84,8 @@ export interface AgentService {
   listProviders(): Promise<AgentProviderInfo[]>
   runtimes(projectId: string): AgentRuntime[]
   timeline(nodeId: string, query?: AgentTimelineQuery): Promise<AgentTimelinePage>
-  prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }, actor: Actor): Promise<void>
+  // Resolves with the id the message was sent with; the conversation's user message carries it back.
+  prompt(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }>
   interrupt(nodeId: string): Promise<void>
   respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<void>
   openProviderSubagent(nodeId: string, subagentId: string, actor: Actor): Promise<{ nodeId: string }>

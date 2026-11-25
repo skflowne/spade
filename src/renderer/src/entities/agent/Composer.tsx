@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
-import { AGENT_CONTEXT_REFERENCE_LIMIT } from '@shared/agents'
+import { AGENT_CONTEXT_REFERENCE_LIMIT, PROMPT_IMAGE_COUNT_LIMIT } from '@shared/agents'
 import type { Canvas, CanvasNode } from '@shared/domain'
 import { indexTree } from '@shared/tree'
 import { useCanvasActions, useCanvasData } from '../../canvas/CanvasContext'
 import { entities } from '../registry'
 import { conversationState, remainingDraft } from './conversationState'
 import { Popover } from './Popover'
+import { TOO_MANY_IMAGES, admitImages, imageDataUrl, type DraftImage } from './promptImages'
 import { icons } from '../../ui/icons'
 
 type ComposerProps = {
@@ -14,7 +15,7 @@ type ComposerProps = {
   blocked: string | null
   running: boolean
   // Resolves with the failure message, or null when the prompt was accepted.
-  send(text: string, contextNodeIds: string[]): Promise<string | null>
+  send(text: string, contextNodeIds: string[], images: readonly DraftImage[]): Promise<string | null>
   interrupt(): Promise<void>
   // Shown under the message box, e.g. the agent's settings.
   footer?: React.ReactNode
@@ -32,9 +33,9 @@ const RELATION_LABELS: Record<Relation, string> = {
 // How far one arrow key press moves the message box's top edge, in CSS pixels.
 const RESIZE_STEP = 24
 
-// The prompt input with explicit context selection (plan §9): the nodes being shared are always shown. The
-// message box grows upward with its text up to a share of the node (agent.css), or keeps the height the user
-// dragged its top edge to.
+// The prompt input with explicit context selection (plan §9): the nodes being shared are always shown, and so
+// are the images pasted or dropped into it. The message box grows upward with its text up to a share of the
+// node (agent.css), or keeps the height the user dragged its top edge to.
 export function Composer({ nodeId, blocked, running, send, interrupt, footer }: ComposerProps): React.JSX.Element {
   const { canvas } = useCanvasData()
   // The draft and the shared nodes outlive the composer (conversationState.ts).
@@ -49,6 +50,14 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
     remembered.context = value
     setContextState(value)
   }
+  const [images, setImagesState] = useState<readonly DraftImage[]>(remembered.images)
+  const setImages = (value: readonly DraftImage[]): void => {
+    remembered.images = value
+    setImagesState(value)
+  }
+  // Why the last pasted or dropped files were not all attached.
+  const [imageProblem, setImageProblem] = useState<string | null>(null)
+  const [dropping, setDropping] = useState(false)
   const [height, setHeightState] = useState(remembered.composerHeight)
   const setHeight = (value: number | null): void => {
     remembered.composerHeight = value
@@ -64,25 +73,65 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
   const byId = useMemo(() => new Map(canvas.nodes.map((node) => [node.id, node])), [canvas])
   // A shared node that was removed from the canvas is no longer shared.
   const shared = context.filter((id) => byId.has(id))
-  const canSend = blocked === null && !sending && text.trim().length > 0
+  const canSend = blocked === null && !sending && (text.trim().length > 0 || images.length > 0)
 
   const submit = async (): Promise<void> => {
     if (!canSend) return
     setSending(true)
     setFailure(null)
-    const problem = await send(text, shared)
+    const sentImages = images
+    const problem = await send(text, shared, sentImages)
     setSending(false)
     if (problem === null) {
-      // Only what was sent: the user may have typed on, or shared more, while the prompt was in flight.
+      // Only what was sent: the user may have typed on, shared, or attached more while the prompt was in flight.
       setText(remainingDraft(remembered.draft, text))
       setContext(remembered.context.filter((id) => !shared.includes(id)))
+      setImages(remembered.images.filter((image) => !sentImages.includes(image)))
+      setImageProblem(null)
     } else {
       setFailure(problem)
     }
   }
 
+  const attach = async (files: readonly File[]): Promise<void> => {
+    const { accepted, problems } = admitImages(files, remembered.images.length)
+    const read = await Promise.all(accepted.map((file) => readImage(file).catch(() => null)))
+    accepted.forEach((file, index) => {
+      if (read[index] === null) problems.push(`${file.name || 'The image'} could not be read.`)
+    })
+    const added = read.filter((image): image is DraftImage => image !== null)
+    // Another paste may have landed while these were read.
+    const room = Math.max(0, PROMPT_IMAGE_COUNT_LIMIT - remembered.images.length)
+    if (added.length > room && !problems.includes(TOO_MANY_IMAGES)) problems.push(TOO_MANY_IMAGES)
+    if (added.length > 0 && room > 0) setImages([...remembered.images, ...added.slice(0, room)])
+    setImageProblem(problems.length > 0 ? problems.join(' ') : null)
+  }
+
+  const acceptsFiles = (event: React.DragEvent): boolean => blocked === null && event.dataTransfer.types.includes('Files')
+
   return (
-    <div className="agent-composer">
+    <div
+      className={dropping ? 'agent-composer agent-composer--dropping' : 'agent-composer'}
+      onDragEnter={(event) => {
+        if (!acceptsFiles(event)) return
+        event.preventDefault()
+        setDropping(true)
+      }}
+      onDragOver={(event) => {
+        if (!acceptsFiles(event)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false)
+      }}
+      onDrop={(event) => {
+        setDropping(false)
+        if (!acceptsFiles(event)) return
+        event.preventDefault()
+        void attach([...event.dataTransfer.files])
+      }}
+    >
       <ResizeGrip input={input} onResize={setHeight} />
       <form
         className="agent-composer__form"
@@ -92,6 +141,24 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
           void submit()
         }}
       >
+        {images.length > 0 ? (
+          <ul className="agent-attachments" aria-label="Images for the agent">
+            {images.map((image, index) => (
+              <li key={image.id} className="agent-attachments__item">
+                <img className="agent-attachments__thumbnail" src={imageDataUrl(image)} alt={image.name} title={image.name} draggable={false} />
+                <button
+                  type="button"
+                  className="agent-context__remove agent-attachments__remove"
+                  aria-label={`Remove image ${index + 1}: ${image.name}`}
+                  title="Remove"
+                  onClick={() => setImages(remembered.images.filter((candidate) => candidate.id !== image.id))}
+                >
+                  <icons.remove />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {shared.length > 0 ? (
           <ul className="agent-context" aria-label="Shared with the agent">
             {shared.map((id) => {
@@ -125,8 +192,15 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
           value={text}
           disabled={blocked !== null}
           aria-describedby={blocked ? hintId : undefined}
-          placeholder={blocked ? '' : 'Message the agent. Enter sends, Shift+Enter adds a line.'}
+          placeholder={blocked ? '' : 'Message the agent. Enter sends, Shift+Enter adds a line. Paste or drop images.'}
           onChange={(event) => setText(event.target.value)}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'))
+            if (files.length === 0) return
+            // Copied text that comes with an image, from a document say, is still pasted as text.
+            if (!event.clipboardData.types.includes('text/plain')) event.preventDefault()
+            void attach(files)
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
@@ -166,6 +240,11 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
             Send
           </button>
         </div>
+        {imageProblem ? (
+          <p className="agent-composer__failure" role="alert">
+            Could not attach: {imageProblem}
+          </p>
+        ) : null}
         {failure ? (
           <p className="agent-composer__failure" role="alert">
             Could not send: {failure}
@@ -175,6 +254,20 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
       {footer}
     </div>
   )
+}
+
+function readImage(file: File): Promise<DraftImage> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result)
+      const comma = url.indexOf(',')
+      if (comma < 0) reject(new Error('unreadable'))
+      else resolve({ id: crypto.randomUUID(), name: file.name || 'Pasted image', mimeType: file.type, data: url.slice(comma + 1) })
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('unreadable'))
+    reader.readAsDataURL(file)
+  })
 }
 
 // The message box's top edge. Dragging it, or the arrow keys, set the box's height within its CSS bounds;
