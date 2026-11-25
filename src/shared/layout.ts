@@ -41,24 +41,26 @@ function collides(position: Point, size: Size, obstacle: PlacementObstacle): boo
   )
 }
 
-// The nearest position at or below `start`, in the same column, that collides with no obstacle.
-export function firstFreeSlotBelow(start: Point, size: Size, obstacles: readonly PlacementObstacle[]): Point {
-  let y = start.y
+// The nearest position at or to the right of `start`, in the same row, that collides with no obstacle.
+export function firstFreeSlotRight(start: Point, size: Size, obstacles: readonly PlacementObstacle[]): Point {
+  let x = start.x
   for (;;) {
-    const blocking = obstacles.filter((obstacle) => collides({ x: start.x, y }, size, obstacle))
-    if (blocking.length === 0) return { x: start.x, y }
-    // Every y between here and the lowest blocking edge still collides with that obstacle.
-    y = Math.max(...blocking.map(({ rect, clearance }) => rect.y + rect.height + clearance))
+    const blocking = obstacles.filter((obstacle) => collides({ x, y: start.y }, size, obstacle))
+    if (blocking.length === 0) return { x, y: start.y }
+    // Every x between here and the rightmost blocking edge still collides with that obstacle.
+    x = Math.max(...blocking.map(({ rect, clearance }) => rect.x + rect.width + clearance))
   }
 }
 
+// Trees sit side by side: a new root goes to the right of all existing content, top-aligned with it.
 export function placeRoot(input: { occupied: readonly Rect[]; size: Size }): Point {
   if (input.occupied.length === 0) return { x: 0, y: 0 }
-  const left = Math.min(...input.occupied.map((rect) => rect.x))
-  const bottom = Math.max(...input.occupied.map((rect) => rect.y + rect.height))
-  return { x: left, y: bottom + TREE_SPACING }
+  const right = Math.max(...input.occupied.map((rect) => rect.x + rect.width))
+  const top = Math.min(...input.occupied.map((rect) => rect.y))
+  return { x: right + TREE_SPACING, y: top }
 }
 
+// Trees grow downward: a child goes below its parent, after the earlier siblings' subtrees in the same row.
 export function placeChild(input: {
   parent: Rect
   // Bounding rectangles of the parent's existing children's subtrees.
@@ -66,12 +68,12 @@ export function placeChild(input: {
   size: Size
   obstacles: readonly PlacementObstacle[]
 }): Point {
-  const x = input.parent.x + input.parent.width + PARENT_CHILD_SPACING
-  const y =
+  const y = input.parent.y + input.parent.height + PARENT_CHILD_SPACING
+  const x =
     input.earlierSubtrees.length === 0
-      ? input.parent.y
-      : Math.max(...input.earlierSubtrees.map((rect) => rect.y + rect.height)) + SIBLING_SPACING
-  return firstFreeSlotBelow({ x, y }, input.size, input.obstacles)
+      ? input.parent.x
+      : Math.max(...input.earlierSubtrees.map((rect) => rect.x + rect.width)) + SIBLING_SPACING
+  return firstFreeSlotRight({ x, y }, input.size, input.obstacles)
 }
 
 function boundingRect(rects: readonly Rect[]): Rect {
@@ -91,28 +93,29 @@ export function placeNode(
   const definitionOf = (node: CanvasNode): SizeSource =>
     entities.has(node.entityType) ? entities.resolve(node.entityType) : null
   const rects = new Map(canvas.nodes.map((node) => [node.id, reservedRect(node, definitionOf(node))]))
-  const reserving = canvas.nodes.filter((node) => !node.archived)
+  const archived = new Set(canvas.nodes.filter((node) => node.archived).map((node) => node.id))
+  // Everything a node keeps new nodes out of. Archived nodes reserve nothing.
+  const occupiedBy = (id: string): Rect[] => (archived.has(id) ? [] : [rects.get(id)!])
 
   if (placement.parentId === null) {
-    return placeRoot({ occupied: reserving.map((node) => rects.get(node.id)!), size: placement.size })
+    return placeRoot({ occupied: canvas.nodes.flatMap((node) => occupiedBy(node.id)), size: placement.size })
   }
 
   const parentRect = rects.get(placement.parentId)
   if (!parentRect) throw new Error(`Unknown parent node: ${placement.parentId}`)
 
   const tree = indexTree(canvas)
-  const archived = new Set(canvas.nodes.filter((node) => node.archived).map((node) => node.id))
   const earlierSubtrees = tree
     .childrenOf(placement.parentId)
-    .map((childId) => tree.branchOf(childId).filter((id) => !archived.has(id)))
+    .map((childId) => tree.branchOf(childId).flatMap(occupiedBy))
     .filter((branch) => branch.length > 0)
-    .map((branch) => boundingRect(branch.map((id) => rects.get(id)!)))
+    .map(boundingRect)
 
   const treeRoot = tree.rootOf(placement.parentId)
-  const obstacles = reserving.map((node) => ({
-    rect: rects.get(node.id)!,
-    clearance: tree.rootOf(node.id) === treeRoot ? SIBLING_SPACING : TREE_SPACING
-  }))
+  const obstacles = canvas.nodes.flatMap((node) => {
+    const clearance = tree.rootOf(node.id) === treeRoot ? SIBLING_SPACING : TREE_SPACING
+    return occupiedBy(node.id).map((rect) => ({ rect, clearance }))
+  })
 
   return placeChild({ parent: parentRect, earlierSubtrees, size: placement.size, obstacles })
 }

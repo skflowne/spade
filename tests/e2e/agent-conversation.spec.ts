@@ -396,6 +396,9 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
           element.scrollTop = 150
         })
     )
+    // Under a fractional canvas zoom the browser snaps the offset to a device pixel, so it may not be exactly 150.
+    const scrolledTo = await log.evaluate((element) => element.scrollTop)
+    expect(scrolledTo).toBeCloseTo(150, 0)
 
     const remembered = async (): Promise<void> => {
       await expect(input).toHaveValue('Half-written thought')
@@ -403,7 +406,7 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
       await expect(log.getByRole('region', { name: 'Pending annotations' })).toContainText('Check this')
       await expect(log.getByText('The very first message')).toBeAttached()
       await expect(log.getByRole('button', { name: 'Load older messages' })).toHaveCount(0)
-      await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(150)
+      await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(scrolledTo)
     }
     await execute(page, { type: 'collapseNode', nodeId })
     await expect(log).toHaveCount(0)
@@ -672,11 +675,18 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     await pushRuntime(app, runtimeFor(session.projectId, expanded.nodeId, { agentId: 'reviewer', parentAgentId: 'fake-1', title: 'Reviewer', mode: 'default' }))
     await showAgent(session, nodeId, [], lead([{ ...worker, children: [helper] }, { ...reviewer, nodeId: expanded.nodeId }]))
     await expect(reviewerRow).toContainText('expanded')
-    await fitAll(page)
+    // The expanded child sits below its owner, so the owner's pane leaves the view once the child is centered.
+    const goToOwner = async (): Promise<void> => {
+      await page.getByRole('combobox', { name: 'Search nodes' }).fill('Lead')
+      await page.keyboard.press('Enter')
+      await expectCenteredInView(page, canvasNode(page, 'Lead'))
+    }
+    await goToOwner()
     await reviewerRow.getByRole('button', { name: 'Go to node' }).click()
     await expectCenteredInView(page, canvasNode(page, 'Reviewer'))
 
     // Closing the pane leaves the owner exactly as it was.
+    await goToOwner()
     await pane.getByRole('button', { name: 'Close the agents pane' }).click()
     await expect(pane).toHaveCount(0)
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')

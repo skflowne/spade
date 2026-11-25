@@ -77,7 +77,7 @@
 <ul>
 <li>Structure comes only from <code>child</code> edges. A node has at most one parent; a reparent that would create a cycle is rejected. Entity types never change tree behavior.</li>
 <li>Removing a node promotes its children to its parent, or makes them roots. Ownership is the exception: removing an agent node also removes the <code>delegated</code> agent nodes below it, and theirs, which return to their owners' lists; any other node hanging off them moves to the nearest surviving ancestor. Removing a whole branch is a separate command. Only <code>references</code> edges can be disconnected.</li>
-<li>Placement is one pure function in <code>src/shared/layout.ts</code>. It never overlaps a non-archived node, keeps 96 between nodes of one tree and 240 from other trees, reserves a collapsed node's expanded footprint, and never moves an existing node.</li>
+<li>Placement is one pure function in <code>src/shared/layout.ts</code>. It never overlaps a non-archived node, places a child below its parent with siblings left to right in creation order and new trees beside existing ones, keeps 96 between nodes of one tree and 240 from other trees, reserves a collapsed node's expanded footprint, and never moves an existing node.</li>
 </ul>
 <h3 id="rules-processes">Process boundaries</h3>
 <ul>

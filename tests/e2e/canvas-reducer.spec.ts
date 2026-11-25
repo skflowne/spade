@@ -179,7 +179,7 @@ test.describe('creation', () => {
     })
 
     const child = session.node(outcome.nodeId!)
-    expect(child.position).toEqual({ x: 640 + 160, y: 0 })
+    expect(child.position).toEqual({ x: 0, y: 720 + 160 })
     expect(child.workspaceId).toBe('ws')
     expect(child.title).toBe('Image')
     const edge = session.canvas.edges.find((candidate) => candidate.id === outcome.edgeId)
@@ -476,7 +476,7 @@ test.describe('node state', () => {
     session.run({ type: 'resizeNode', nodeId: b, size: { width: 400, height: 300 } }, { now: T1 })
 
     expect(session.node(a)).toMatchObject({ position: { x: 5, y: 6 }, updatedAt: T1 })
-    expect(session.node(b)).toMatchObject({ position: { x: 0, y: 440 }, size: { width: 400, height: 300 } })
+    expect(session.node(b)).toMatchObject({ position: { x: 560, y: 0 }, size: { width: 400, height: 300 } })
     expectError(() => session.run({ type: 'moveNodes', moves: [{ nodeId: 'ghost', position: { x: 0, y: 0 } }] }), 'unknown-node')
   })
 
@@ -644,11 +644,11 @@ test.describe('automatic placement across many spawns', () => {
         expect(separated(rectOf(fresh), rectOf(other), gap), `${id} vs ${other.id}`).toBe(true)
       }
 
-      // Children start one parent spacing to the right of their parent.
+      // Children start one parent spacing below their parent.
       if (actualParent !== null) {
         const parentRect = rectOf(session.node(actualParent))
-        expect(fresh.position.x).toBe(parentRect.x + parentRect.width + 160)
-        expect(fresh.position.y).toBeGreaterThanOrEqual(parentRect.y)
+        expect(fresh.position.y).toBe(parentRect.y + parentRect.height + 160)
+        expect(fresh.position.x).toBeGreaterThanOrEqual(parentRect.x)
       }
       return id
     }
@@ -666,7 +666,7 @@ test.describe('automatic placement across many spawns', () => {
 
     // The user drags a node away; later spawns, including its own children, never reposition it.
     const moved = t1b
-    session.run({ type: 'moveNodes', moves: [{ nodeId: t1b, position: { x: 6000, y: -2000 } }] })
+    session.run({ type: 'moveNodes', moves: [{ nodeId: t1b, position: { x: -2000, y: 6000 } }] })
     spawn(t1b, 0)
     spawn(t1b, 3)
     const t3 = spawn(null, 2)
@@ -688,7 +688,7 @@ test.describe('automatic placement across many spawns', () => {
     expect(new Set(session.canvas.nodes.map((node) => node.entityType))).toEqual(
       new Set(['note', 'agent', 'image', 'webpage'])
     )
-    expect(session.node(moved).position).toEqual({ x: 6000, y: -2000 })
+    expect(session.node(moved).position).toEqual({ x: -2000, y: 6000 })
 
     const nodes = session.canvas.nodes
     for (let i = 0; i < nodes.length; i += 1) {
@@ -697,14 +697,14 @@ test.describe('automatic placement across many spawns', () => {
       }
     }
 
-    // Siblings stack downward in creation order.
+    // Siblings line up left to right in creation order.
     for (const parent of new Set(placed.map((entry) => entry.parent))) {
       if (parent === null) continue
       const siblings = placed.filter((entry) => entry.parent === parent).map((entry) => session.node(entry.id))
       const autoPlaced = siblings.filter((node) => node.id !== moved)
       for (let index = 1; index < autoPlaced.length; index += 1) {
-        expect(autoPlaced[index].position.y).toBeGreaterThanOrEqual(
-          autoPlaced[index - 1].position.y + rectOf(autoPlaced[index - 1]).height + 96
+        expect(autoPlaced[index].position.x).toBeGreaterThanOrEqual(
+          autoPlaced[index - 1].position.x + rectOf(autoPlaced[index - 1]).width + 96
         )
       }
     }
