@@ -1,3 +1,4 @@
+import type { Arrangement } from './arrange'
 import type { ChildOrigin, Point, ResourceRef, Size, SourceArtifact, Viewport } from './domain'
 
 // What a creation command knows about the node it creates.
@@ -64,6 +65,13 @@ export type CanvasCommand =
   | { type: 'archiveBranch'; nodeId: string }
   // Clears `archived` on the node; with `branch`, on every descendant too.
   | { type: 'restoreNode'; nodeId: string; branch?: boolean }
+  // Several nodes at once, as one change: a selection in the UI. Each node alone, never its branch.
+  | { type: 'collapseNodes'; nodeIds: string[] }
+  | { type: 'expandNodes'; nodeIds: string[] }
+  | { type: 'archiveNodes'; nodeIds: string[] }
+  | { type: 'restoreNodes'; nodeIds: string[] }
+  // Lines up, spaces out, tidies, or sizes alike the named nodes (shared/arrange.ts), as one change.
+  | { type: 'arrangeNodes'; nodeIds: string[]; arrangement: Arrangement }
   // Children are promoted to the removed node's parent, or become roots.
   | { type: 'removeNode'; nodeId: string }
   | { type: 'removeBranch'; nodeId: string }

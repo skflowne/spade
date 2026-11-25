@@ -58,6 +58,9 @@ export type CanvasActions = {
   finishResize(nodeId: string, rect: Rect): void
   // Shows a context menu, replacing any other; one is open at a time.
   openContextMenu(menu: ContextMenuRequest): void
+  // When `nodeId` is one of several selected nodes, shows the selection's menu at `at` (screen pixels) and
+  // returns true; otherwise shows nothing and returns false.
+  openSelectionMenu(nodeId: string, at: Point): boolean
 }
 
 export type CanvasInteraction = {

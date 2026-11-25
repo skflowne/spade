@@ -521,6 +521,12 @@ function firstNodeId(command: CanvasCommand): string {
       return command.fromNodeId
     case 'moveNodes':
       return command.moves[0].nodeId
+    case 'collapseNodes':
+    case 'expandNodes':
+    case 'archiveNodes':
+    case 'restoreNodes':
+    case 'arrangeNodes':
+      return command.nodeIds[0]
     case 'spawnChild':
       return command.sourceNodeId
     case 'startTree':

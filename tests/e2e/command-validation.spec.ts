@@ -71,6 +71,12 @@ const validCommands: CanvasCommand[] = [
   { type: 'restoreNode', nodeId: 'a', branch: true },
   { type: 'removeNode', nodeId: 'a' },
   { type: 'removeBranch', nodeId: 'a' },
+  { type: 'collapseNodes', nodeIds: ['a', 'b'] },
+  { type: 'expandNodes', nodeIds: ['a'] },
+  { type: 'archiveNodes', nodeIds: ['a', 'b'] },
+  { type: 'restoreNodes', nodeIds: ['b', 'a'] },
+  { type: 'arrangeNodes', nodeIds: ['a', 'b', 'c'], arrangement: 'align-left' },
+  { type: 'arrangeNodes', nodeIds: ['a', 'b'], arrangement: 'same-size' },
   { type: 'upsertWorkspace', workspace: { id: 'w', cwd: 'C:\\p', name: 'p', paseoWorkspaceId: 'pw' } },
   { type: 'upsertWorkspace', workspace: { id: 'w', cwd: '/p', name: 'p' } },
   { type: 'setViewport', viewport: { x: 0, y: -10, zoom: 0.25 } }
@@ -127,6 +133,13 @@ test('rejects missing or mistyped required fields, naming the field', () => {
   rejects({ type: 'updateNode', nodeId: 'a', patch: { cachedPresentation: { summary: 1 } } }, 'patch.cachedPresentation.summary')
   rejects({ type: 'upsertWorkspace', workspace: { id: 'w', name: 'p' } }, 'workspace.cwd')
   rejects({ type: 'connectNodes', fromNodeId: 'a', toNodeId: 'b', label: 5 }, 'label')
+  rejects({ type: 'archiveNodes' }, 'nodeIds')
+  rejects({ type: 'archiveNodes', nodeIds: [] }, 'nodeIds')
+  rejects({ type: 'collapseNodes', nodeIds: 'a' }, 'nodeIds')
+  rejects({ type: 'restoreNodes', nodeIds: ['a', ''] }, 'nodeIds[1]')
+  rejects({ type: 'arrangeNodes', nodeIds: ['a', 'b'] }, 'arrangement')
+  rejects({ type: 'arrangeNodes', nodeIds: ['a', 'b'], arrangement: 'scatter' }, 'arrangement')
+  rejects({ type: 'arrangeNodes', nodeIds: [3], arrangement: 'tidy-grid' }, 'nodeIds[0]')
 })
 
 test('rejects non-finite numbers and non-positive sizes', () => {

@@ -102,7 +102,9 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
         onContextMenu={(event) => {
           event.preventDefault()
           if (picking) return
-          actions.openContextMenu({ at: { x: event.clientX, y: event.clientY }, label: `Actions for ${record.title}`, items: menuItems() })
+          const at = { x: event.clientX, y: event.clientY }
+          if (selected && actions.openSelectionMenu(id, at)) return
+          actions.openContextMenu({ at, label: `Actions for ${record.title}`, items: menuItems() })
         }}
       >
         <NodeResizer
@@ -184,8 +186,12 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             data-testid="node-body"
             data-active={active}
             data-detail={detail}
-            onClick={() => {
-              if (!picking && !active) actions.setActiveNode(id)
+            onClick={(event) => {
+              if (picking) return
+              // An active body owns its clicks: a modified click inside it never changes the canvas selection.
+              if (active) event.stopPropagation()
+              // A modified click on an inactive body only adds the node to the selection or takes it out.
+              else if (!event.shiftKey && !event.ctrlKey && !event.metaKey) actions.setActiveNode(id)
             }}
           >
             <div className="spade-node__content" inert={!active}>
