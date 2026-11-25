@@ -1,5 +1,6 @@
 import type { AgentRuntime } from '@shared/agents'
 import { AgentSelect } from './AgentSelect'
+import { AgentUsageMeter } from './AgentUsageMeter'
 import { thinkingChoices } from './settingChoices'
 import { ModeSelect } from './ModeSelect'
 import { useProviderInfo } from './providerModes'
@@ -18,8 +19,9 @@ type AgentSettingsProps = {
   notify(message: string): void
 }
 
-// The compact row under the composer: provider · model · thinking (when the model has options) · mode.
-// Each setting is changed on the running agent through Paseo and shown as Paseo then reports it.
+// The compact row under the composer: provider · model · thinking (when the model has options) · mode,
+// then the agent's usage. Each setting is changed on the running agent through Paseo and shown as Paseo
+// then reports it.
 export function AgentSettings({ provider, model, agent, cwd, blocked, notify }: AgentSettingsProps): React.JSX.Element {
   const info = useProviderInfo(provider)
   return (
@@ -50,6 +52,7 @@ export function AgentSettings({ provider, model, agent, cwd, blocked, notify }: 
             notify={notify}
           />
           <ModeSelect agentId={agent.agentId} provider={agent.provider} mode={agent.mode} label="Mode" blocked={blocked} notify={notify} />
+          <AgentUsageMeter provider={agent.provider} usage={agent.usage} />
         </>
       ) : model ? (
         <span className="agent-select agent-select--text mono" aria-label="Model" title="Model">

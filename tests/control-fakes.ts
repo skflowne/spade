@@ -217,6 +217,7 @@ export class FakeAgentService implements AgentService {
       providerSubagents: [],
       children: [],
       lastError: null,
+      usage: null,
       updatedAt: NOW,
       ...runtime
     })

@@ -660,6 +660,14 @@ class PaseoAgentService implements SpadeAgentService {
           this.syncTimelineWatch()
         }
         return
+      case 'turn-usage': {
+        const snapshot = this.snapshots.get(event.agentId)
+        if (!snapshot || !this.follows(event.agentId)) return
+        // As Paseo merges it into `lastUsage`.
+        this.snapshots.set(event.agentId, { ...snapshot, usage: { ...snapshot.usage, ...event.usage } })
+        this.updateAgentRuntimes(event.agentId)
+        return
+      }
       case 'timeline':
         for (const entry of this.nodesByAgent.get(event.agentId) ?? []) {
           if (entry.target.kind === 'agent') this.scheduleTimeline(entry.node.id)

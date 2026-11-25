@@ -12,6 +12,7 @@ import {
   type AgentProviderInfo,
   type AgentTimelinePage,
   type AgentTimelineQuery,
+  type AgentUsage,
   type PaseoConnection,
   type PaseoConnectionState,
   type PermissionBehavior,
@@ -22,6 +23,7 @@ import {
   PARENT_AGENT_ID_LABEL,
   toAgentSnapshot,
   toProviderInfo,
+  toAgentUsage,
   toSubagentInfo,
   type PaseoAgentSnapshot
 } from './snapshots'
@@ -89,6 +91,9 @@ export type PaseoAdapterEvent =
   | { type: 'agent-removed'; agentId: string }
   // Only for agents passed to `watchTimelines`. `reset` means earlier items and cursors are void.
   | { type: 'timeline'; agentId: string; reset: boolean }
+  // A completed turn's usage, only for agents passed to `watchTimelines`. Paseo merges it into the agent's
+  // `lastUsage`; it does not always send an agent update after (an autonomous turn of an idle agent).
+  | { type: 'turn-usage'; agentId: string; usage: AgentUsage }
   | { type: 'permissions'; agentId: string }
   | { type: 'provider-subagents'; parentAgentId: string; subagentId: string }
   | { type: 'provider-subagent-timeline'; parentAgentId: string; subagentId: string }
@@ -191,7 +196,13 @@ export class PaseoAdapter {
         this.emit({ type: 'agent-updated', agentId: agent.id, agent, created })
       }),
       driver.on('agent_stream', ({ payload }) => {
-        if (payload.event.type === 'timeline') this.emit({ type: 'timeline', agentId: payload.agentId, reset: false })
+        const { agentId, event } = payload
+        if (event.type === 'timeline') this.emit({ type: 'timeline', agentId, reset: false })
+        else if (event.type === 'turn_completed') {
+          // Paseo's `usage_updated` never reaches clients as a stream event: it arrives as an agent update.
+          const usage = toAgentUsage(event.usage)
+          if (usage) this.emit({ type: 'turn-usage', agentId, usage })
+        }
       }),
       driver.on('agent.timeline.replacement', ({ payload }) => {
         this.emit({ type: 'timeline', agentId: payload.agentId, reset: true })

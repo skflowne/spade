@@ -22,6 +22,8 @@ import type { AgentProviderInfo, AgentRuntime, ChildAgentInfo } from '../../src/
 import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
 import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
+import { autoCompactThreshold, contextUsage, ringTone, usageDetails } from '../../src/renderer/src/entities/agent/contextUsage'
+import { formatCost, formatCostExact, formatShare, formatTokens, formatTokensExact } from '../../src/shared/usageFormat'
 
 const at = '2026-01-01T00:00:00.000Z'
 
@@ -494,6 +496,7 @@ test.describe('agent status', () => {
     providerSubagents: [],
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: at,
     ...overrides
   })
@@ -556,6 +559,81 @@ test.describe('agent settings', () => {
     expect(thinkingChoices(claude, 'sonnet')).toBeNull()
     expect(thinkingChoices(claude, 'unlisted')).toBeNull()
     expect(thinkingChoices(null, 'opus')).toBeNull()
+  })
+})
+
+test.describe('agent usage', () => {
+  test('tokens and cost read compact like Paseo’s meter, and exact for the details', () => {
+    expect([999, 1_499, 48_213, 200_000, 1_000_000, 2_600_000].map(formatTokens)).toEqual(['999', '1k', '48k', '200k', '1m', '3m'])
+    expect(formatTokensExact(1_048_213)).toBe('1,048,213')
+    expect([0, 0.004213, 0.4213, 12.5].map(formatCost)).toEqual(['$0.00', '$0.0042', '$0.42', '$12.50'])
+    expect(formatCostExact(0.421337)).toBe('$0.421337')
+    expect(formatCostExact(3)).toBe('$3.00')
+    expect(formatShare(0.2411)).toBe('24%')
+  })
+
+  test('the outer ring is the share of the context window used', () => {
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000, contextWindowMaxTokens: 200_000 })).toMatchObject({
+      usedTokens: 50_000,
+      windowTokens: 200_000,
+      windowShare: 0.25
+    })
+    // Either count missing: no share.
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000 })).toMatchObject({ usedTokens: 50_000, windowTokens: null, windowShare: null })
+    expect(contextUsage('claude', { outputTokens: 10 })).toMatchObject({ usedTokens: null, windowShare: null })
+    expect(contextUsage('claude', null)).toEqual({ usedTokens: null, windowTokens: null, windowShare: null, compactTokens: null, compactShare: null })
+  })
+
+  test('the inner ring is the share of the auto-compact threshold, only for providers that document their default', () => {
+    // Codex compacts at 90% of the model's window and reports 95% of it as the window: 272,000 → 258,400 → 244,800.
+    expect(autoCompactThreshold('codex', 258_400)).toBe(244_800)
+    // Pi keeps 16,384 tokens in reserve.
+    expect(autoCompactThreshold('pi', 200_000)).toBe(183_616)
+    for (const provider of ['claude', 'opencode', 'copilot', 'cursor', 'omp', 'antigravity', 'unknown']) {
+      expect(autoCompactThreshold(provider, 200_000), provider).toBeNull()
+    }
+    expect(contextUsage('codex', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: 244_800,
+      compactShare: 0.5
+    })
+    expect(contextUsage('claude', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: null,
+      compactShare: null
+    })
+  })
+
+  test('a ring warns from 70% and turns critical above 90%', () => {
+    expect([0, 0.69, 0.7, 0.9, 0.91, 1.2].map(ringTone)).toEqual(['normal', 'normal', 'warning', 'warning', 'danger', 'danger'])
+  })
+
+  test('the details list every usage field exactly, and say which ones Paseo did not report', () => {
+    expect(
+      usageDetails('pi', {
+        inputTokens: 1_204,
+        cachedInputTokens: 46_100,
+        outputTokens: 3_517,
+        totalCostUsd: 0.421337,
+        contextWindowMaxTokens: 200_000,
+        contextWindowUsedTokens: 91_808
+      })
+    ).toEqual([
+      'Context used: 91,808 tokens',
+      'Context window: 200,000 tokens (46% used)',
+      'Auto-compact threshold: 183,616 tokens by default (50% reached)',
+      'Input tokens: 1,204',
+      'Cached input tokens: 46,100',
+      'Output tokens: 3,517',
+      'Cost: $0.421337'
+    ])
+    expect(usageDetails('claude', { contextWindowUsedTokens: 5_000 })).toEqual([
+      'Context used: 5,000 tokens',
+      'Context window: not reported',
+      'Auto-compact threshold: unknown for this provider',
+      'Input tokens: not reported',
+      'Cached input tokens: not reported',
+      'Output tokens: not reported',
+      'Cost: not reported'
+    ])
   })
 })
 

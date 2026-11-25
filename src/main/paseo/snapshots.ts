@@ -5,6 +5,7 @@ import {
   type AgentPermissionRequest,
   type AgentProviderInfo,
   type AgentProviderStatus,
+  type AgentUsage,
   type ProviderSubagentInfo
 } from '../../shared/agents'
 import { boundText } from './normalizeTimeline'
@@ -33,6 +34,8 @@ export type PaseoAgentSnapshot = {
   updatedAt: string
   pendingPermissions: AgentPermissionRequest[]
   lastError: string | null
+  // Paseo's `lastUsage`. Paseo keeps it in memory only: it is gone after the daemon restarts.
+  usage: AgentUsage | null
 }
 
 export function toAgentSnapshot(agent: PaseoAgent): PaseoAgentSnapshot {
@@ -53,8 +56,29 @@ export function toAgentSnapshot(agent: PaseoAgent): PaseoAgentSnapshot {
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
     pendingPermissions: (agent.pendingPermissions ?? []).map(toPermissionRequest),
-    lastError: agent.lastError ?? null
+    lastError: agent.lastError ?? null,
+    usage: toAgentUsage(agent.lastUsage)
   }
+}
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'outputTokens',
+  'totalCostUsd',
+  'contextWindowMaxTokens',
+  'contextWindowUsedTokens'
+] as const satisfies ReadonlyArray<keyof AgentUsage>
+
+// Keeps the finite, non-negative counts; null when none is left.
+export function toAgentUsage(usage: AgentUsage | null | undefined): AgentUsage | null {
+  if (!usage) return null
+  const result: AgentUsage = {}
+  for (const field of USAGE_FIELDS) {
+    const value = usage[field]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) result[field] = value
+  }
+  return Object.keys(result).length > 0 ? result : null
 }
 
 type PaseoPermissionRequest = PaseoAgent['pendingPermissions'][number]

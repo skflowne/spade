@@ -117,6 +117,7 @@ export function agentRuntimeOf(input: {
       cwd: input.fallbackCwd,
       pendingPermissions: [],
       lastError: null,
+      usage: null,
       updatedAt: node.cachedPresentation?.updatedAt ?? node.updatedAt
     }
   }
@@ -135,6 +136,7 @@ export function agentRuntimeOf(input: {
     cwd: snapshot.cwd,
     pendingPermissions: missing ? [] : snapshot.pendingPermissions,
     lastError: snapshot.lastError,
+    usage: snapshot.usage,
     updatedAt: snapshot.updatedAt
   }
 }
@@ -170,6 +172,7 @@ export function providerSubagentRuntimeOf(input: {
     providerSubagents: (listed ?? []).filter((candidate) => candidate.parentSubagentId === subagentId),
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: row?.updatedAt ?? node.updatedAt
   }
 }

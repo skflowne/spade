@@ -224,6 +224,7 @@ function snapshot(id: string, overrides: Partial<PaseoAgentSnapshot> = {}): Pase
     updatedAt: OLD,
     pendingPermissions: [],
     lastError: null,
+    usage: null,
     ...overrides
   }
 }
@@ -651,6 +652,44 @@ test('the model and thinking of a shown agent change through Paseo, and its runt
 
     paseo.drop()
     expect((await rejection(session.service.setAgentModel('spawned-1', 'claude-sonnet-4-5'))).code).toBe('paseo-unavailable')
+  })
+})
+
+test('a shown agent’s runtime carries the usage Paseo reports, merges a completed turn, and reads it again after reconnects and restarts', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const nodeId = await spawnRoot(session, project)
+    expect(runtimeOf(session, project, nodeId)?.usage).toBeNull()
+
+    const reported = { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.42, contextWindowMaxTokens: 200_000, contextWindowUsedTokens: 48_213 }
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, usage: reported })
+    paseo.updated('spawned-1')
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)?.usage).toEqual(reported)
+
+    // A completed turn's usage is merged into the last one, as Paseo merges it into `lastUsage`.
+    paseo.emit({ type: 'turn-usage', agentId: 'spawned-1', usage: { outputTokens: 4_000, totalCostUsd: 0.5 } })
+    paseo.emit({ type: 'turn-usage', agentId: 'stranger', usage: { outputTokens: 1 } })
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)?.usage).toEqual({ ...reported, outputTokens: 4_000, totalCostUsd: 0.5 })
+    expect(session.events.filter((event) => event.type === 'runtime' && event.runtime.agentId === 'stranger')).toEqual([])
+
+    // Unreachable: the last known usage stays shown.
+    paseo.drop()
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ resourceState: 'stale', usage: { ...reported, outputTokens: 4_000, totalCostUsd: 0.5 } })
+
+    // Reconnected: Paseo's `lastUsage` is read again and is what the runtime shows.
+    const later = { ...reported, outputTokens: 5_000, totalCostUsd: 0.61, contextWindowUsedTokens: 60_000 }
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, usage: later })
+    paseo.connect()
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ resourceState: 'live', usage: later })
+    await session.stop()
+
+    const restarted = await open(new FakePaseo([...paseo.agents.values()]))
+    expect(runtimeOf(restarted, project, nodeId)).toMatchObject({ resourceState: 'live', usage: later })
   })
 })
 
