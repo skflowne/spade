@@ -85,6 +85,18 @@ export type ChildAgentInfo = {
   children: ChildAgentInfo[]
 }
 
+// Paseo's `AgentUsage`, as the agent last reported it. Providers report different subsets, so every
+// field may be absent. Paseo replaces it on `usage_updated` and merges a turn's usage into it on
+// `turn_completed`.
+export type AgentUsage = {
+  inputTokens?: number
+  cachedInputTokens?: number
+  outputTokens?: number
+  totalCostUsd?: number
+  contextWindowMaxTokens?: number
+  contextWindowUsedTokens?: number
+}
+
 export type AgentResourceState =
   // Read from Paseo since the last (re)connection.
   | 'live'
@@ -116,6 +128,8 @@ export type AgentRuntime = {
   // Paseo-managed children of this agent (empty for a provider-native sub-agent node).
   children: ChildAgentInfo[]
   lastError: string | null
+  // Paseo's `lastUsage`; null when it reports none, and for a provider-native sub-agent.
+  usage: AgentUsage | null
   updatedAt: string
 }
 

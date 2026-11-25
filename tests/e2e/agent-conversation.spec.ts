@@ -405,6 +405,56 @@ test('the settings row under the composer switches model and thinking through Pa
   }
 })
 
+test('the settings row shows the agent’s context, output tokens, and cost as Paseo reports them, with context rings and every field on hover', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session)
+    const live = (runtime: Partial<AgentRuntime>): Promise<void> => pushRuntime(app, runtimeFor(session.projectId, nodeId, runtime))
+    await showAgent(session, nodeId, [items.assistant('a1', 'Ready.')])
+    const body = await activate(page, 'Agent')
+    const usage = body.getByRole('group', { name: 'Agent settings' }).getByRole('group', { name: 'Usage' })
+    const fill = (ring: 'window' | 'compact'): Locator => usage.locator(`.agent-usage__ring--${ring} .agent-usage__fill`)
+
+    // Nothing reported yet: the values are blank and the window ring is an empty track.
+    await expect(usage).toHaveText(/^—\s*— out\s*\$—/)
+    await expect(fill('window')).toHaveCount(0)
+
+    await live({
+      usage: { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.4213, contextWindowMaxTokens: 200_000, contextWindowUsedTokens: 150_000 }
+    })
+    await expect(usage).toHaveText(/^150k\/200k\s*4k out\s*\$0\.42/)
+    await expect(usage).toHaveAttribute(
+      'title',
+      [
+        'Context used: 150,000 tokens',
+        'Context window: 200,000 tokens (75% used)',
+        'Auto-compact threshold: unknown for this provider',
+        'Input tokens: 1,204',
+        'Cached input tokens: 46,100',
+        'Output tokens: 3,517',
+        'Cost: $0.4213'
+      ].join('\n')
+    )
+    // Three quarters of the window warns; Claude's auto-compact threshold is not known, so there is no inner ring.
+    await expect(fill('window')).toHaveClass(/agent-usage__fill--warning/)
+    await expect(usage.locator('.agent-usage__ring--compact')).toHaveCount(0)
+
+    // Codex compacts at 244,800 of the 258,400 tokens it reports: 95% of the way, 90% of the window.
+    await live({ provider: 'codex', usage: { contextWindowMaxTokens: 258_400, contextWindowUsedTokens: 232_560 } })
+    await expect(usage).toHaveText(/^233k\/258k\s*— out\s*\$—/)
+    await expect(fill('compact')).toHaveClass(/agent-usage__fill--danger/)
+    await expect(fill('window')).toHaveClass(/agent-usage__fill--warning/)
+    await expect(usage).toHaveAttribute('title', /Auto-compact threshold: 244,800 tokens by default \(95% reached\)/)
+
+    // While Paseo is unreachable the last known usage stays.
+    await live({ provider: 'codex', usage: { contextWindowMaxTokens: 258_400, contextWindowUsedTokens: 232_560 }, resourceState: 'stale' })
+    await expect(usage).toHaveText(/^233k\/258k/)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the message box grows upward with its text up to a share of the node, and its top edge resizes it', async () => {
   const session = await launchScripted()
   const { page, app } = session

@@ -177,6 +177,7 @@ test.describe('agent runtimes', () => {
       providerSubagents: [],
       children: [],
       lastError: null,
+      usage: null,
       updatedAt: '2026-11-21T00:00:00.000Z'
     }
   }

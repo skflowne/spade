@@ -805,6 +805,58 @@
   font: 650 var(--cr-text-xs) var(--font);
 }
 
+/* Context, output tokens, and cost, at the end of the settings row. */
+.agent-usage {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--cr-space-3);
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--cr-text-xs);
+  cursor: default;
+}
+
+.agent-usage__rings {
+  flex: none;
+}
+
+.agent-usage__track {
+  stroke: var(--line);
+}
+
+.agent-usage__fill {
+  stroke: var(--accent);
+  transition: stroke-dashoffset var(--cr-duration-base) var(--cr-ease-standard);
+}
+
+.agent-usage__ring--compact .agent-usage__fill {
+  stroke: var(--muted);
+}
+
+.agent-usage .agent-usage__fill--warning {
+  stroke: var(--warning);
+}
+
+.agent-usage .agent-usage__fill--danger {
+  stroke: var(--danger);
+}
+
+.agent-usage__values {
+  display: inline-flex;
+  gap: var(--cr-space-4);
+  white-space: nowrap;
+}
+
+.agent-usage__details {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .agent-composer__hint {
   flex: 1;
   min-width: 0;
@@ -1032,7 +1084,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .agent-composer__grip::after,
-  .agent-pane__toggle {
+  .agent-pane__toggle,
+  .agent-usage__fill {
     transition: none;
   }
 }

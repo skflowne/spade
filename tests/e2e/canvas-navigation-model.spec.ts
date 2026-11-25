@@ -253,6 +253,7 @@ test.describe('activity presentation', () => {
       providerSubagents: [],
       children,
       lastError: null,
+      usage: null,
       updatedAt: '2026-11-21T10:00:00.000Z'
     })
     const agents = agentDirectory(
