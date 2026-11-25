@@ -244,7 +244,7 @@ export class FakeAgentService implements AgentService {
   }
 
   async timeline(nodeId: string): Promise<AgentTimelinePage> {
-    return { nodeId, epoch: null, items: [], olderCursor: null }
+    return { nodeId, epoch: null, items: [], olderCursor: null, turns: [] }
   }
 
   async prompt(): Promise<{ messageId: string }> {

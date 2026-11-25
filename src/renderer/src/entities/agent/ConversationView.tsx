@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
-import type { ConversationItem } from '@shared/agents'
-import { ConversationItemView } from './ConversationItems'
+import type { AgentTurn, ConversationItem } from '@shared/agents'
+import { ConversationItemView, TurnFooter } from './ConversationItems'
 import { conversationRows } from './conversationRows'
 import { conversationState } from './conversationState'
 
 type ConversationViewProps = {
   nodeId: string
   items: readonly ConversationItem[]
+  // Recorded turns by turn id.
+  turns: Readonly<Record<string, AgentTurn>>
+  // The agent is working, so its newest turn may not be finished.
+  running: boolean
   hasOlder: boolean
   loadingOlder: boolean
   onLoadOlder(): Promise<'prepended' | 'unchanged'>
@@ -20,11 +24,20 @@ const STICK_THRESHOLD = 32
 // The scrolling item list. It follows new content while the user is at the bottom and never moves when
 // they scrolled up; loading older items keeps the visible content in place. Remounting (after a zoom or a
 // collapse) returns to the position the user left.
-export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoadOlder, empty }: ConversationViewProps): React.JSX.Element {
+export function ConversationView({
+  nodeId,
+  items,
+  turns,
+  running,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
+  empty
+}: ConversationViewProps): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const remembered = conversationState(nodeId)
-  const rows = useMemo(() => conversationRows(items), [items])
+  const rows = useMemo(() => conversationRows(items, { turns, running, hasOlder }), [items, turns, running, hasOlder])
   const restoreScroll = useRef(remembered.scroll)
   const stuck = useRef(remembered.scroll?.atBottom ?? true)
   // Where following last put the view. Its scroll event may arrive after the content grew again, so an
@@ -108,6 +121,8 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
           : rows.map((row) =>
               row.kind === 'item' ? (
                 <ConversationItemView key={row.item.id} item={row.item} />
+              ) : row.kind === 'turn' ? (
+                <TurnFooter key={row.id} turn={row.turn} />
               ) : (
                 <div key={row.id} className="agent-steps" role="group" aria-label="Agent steps">
                   {row.items.map((item) => (

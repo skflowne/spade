@@ -35,3 +35,13 @@ export function formatCostExact(value: number): string {
 export function formatShare(fraction: number): string {
   return `${Math.round(fraction * 100)}%`
 }
+
+// 850 ms, 4.2 s, 42 s, 1m 12s, 1h 5m.
+export function formatDuration(milliseconds: number): string {
+  if (milliseconds < 1_000) return `${Math.round(milliseconds)} ms`
+  if (milliseconds < 10_000) return `${(Math.floor(milliseconds / 100) / 10).toFixed(1)} s`
+  const seconds = Math.floor(milliseconds / 1_000)
+  if (seconds < 60) return `${seconds} s`
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+  return `${Math.floor(seconds / 3_600)}h ${Math.floor((seconds % 3_600) / 60)}m`
+}

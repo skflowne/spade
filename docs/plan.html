@@ -544,6 +544,7 @@
 <li>Each node's conversation UI state (draft, attached images, shared-context picks, pending annotations, loaded history, scroll position) survives collapse and level-of-detail changes for the renderer's lifetime.</li>
 <li>Conversation text has its own type scale, readable at 100% canvas zoom, and a global text-size setting (small, medium, large, extra large) that resizes every open conversation at once. Canvas chrome keeps its compact size.</li>
 <li>Messages are the primary layer. Tool calls, thinking, and task lists between two messages form one indented, quieter group, so the agent's text reads on its own.</li>
+<li>A wasteful step is visible without expanding it. Every collapsed tool call states what it did and what it cost: the approximate tokens and lines of its output, plus what Paseo reports for that tool (the read window, lines added and removed, exit code, files and matches, HTTP status and size, a sub-agent's tool calls, duration). A call on a file shows only the clickable path. "Show more" says how many lines it hides. Each finished turn ends with its input, cached, and output tokens, cost, duration, number of tool calls, and approximate tokens of tool output.</li>
 </ul>
 <h4 id="rich-conversation-artifacts">Rich conversation artifacts</h4>
 <p>The conversation recognizes artifacts in agent and user messages and in tool output, and offers typed actions on each. Every action runs through a main-process command; the renderer never touches the filesystem or the shell.</p>

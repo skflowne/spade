@@ -22,6 +22,7 @@ import { useTimeline } from './useTimeline'
 
 const PREVIEW_PAGE_LIMIT = 12
 const PREVIEW_EXCERPT_LIMIT = 280
+const NO_TURNS = {}
 
 export function AgentBody(props: EntityBodyProps<AgentConfig>): React.JSX.Element {
   return props.detail === 'preview' ? <AgentPreview {...props} /> : <AgentConversation {...props} />
@@ -149,6 +150,8 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
           <ConversationView
             nodeId={node.id}
             items={items}
+            turns={timeline.state?.turns ?? NO_TURNS}
+            running={running}
             hasOlder={timeline.state?.olderCursor != null}
             loadingOlder={timeline.loadingOlder}
             onLoadOlder={timeline.loadOlder}

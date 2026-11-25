@@ -17,6 +17,7 @@ import type {
   AgentRuntime,
   AgentTimelinePage,
   AgentTimelineQuery,
+  AgentTurn,
   ChildAgentInfo,
   PaseoConnection,
   PermissionBehavior,
@@ -88,6 +89,7 @@ const READ_CONCURRENCY = 8
 const SUBAGENT_TITLE_LIMIT = 80
 // Bounds every walk up Paseo's parent chain, which the daemon does not promise to be acyclic.
 const OWNERSHIP_DEPTH_LIMIT = 64
+const TURN_RECORD_LIMIT = 500
 
 type IndexedNode = { projectId: string; node: CanvasNode; target: AgentNodeTarget }
 
@@ -139,6 +141,8 @@ class PaseoAgentService implements SpadeAgentService {
   private readonly subagentLists = new Map<string, ProviderSubagentInfo[]>()
   private readonly subagentObservable = new Map<string, boolean>()
   private readonly paseoTitles = new Map<string, Set<string>>()
+  // Completed turns by agent, then by turn id, oldest first.
+  private readonly turnRecords = new Map<string, Map<string, AgentTurn>>()
   // When each agent's snapshot was last applied, so a listing never undoes what arrived after it started.
   private readonly appliedAt = new Map<string, number>()
   private applied = 0
@@ -363,13 +367,29 @@ class PaseoAgentService implements SpadeAgentService {
 
   async timeline(nodeId: string, query: AgentTimelineQuery = {}): Promise<AgentTimelinePage> {
     const { target } = await this.requireAgentNode(nodeId)
-    const page =
-      target.kind === 'agent'
-        ? await callPaseo('read the conversation', () => this.paseo.agentTimeline(target.agentId, query))
-        : await callPaseo('read the sub-agent conversation', () =>
-            this.paseo.providerSubagentTimeline(target.parentAgentId, target.subagentId, query)
-          )
-    return { nodeId, ...page }
+    if (target.kind !== 'agent') {
+      const page = await callPaseo('read the sub-agent conversation', () =>
+        this.paseo.providerSubagentTimeline(target.parentAgentId, target.subagentId, query)
+      )
+      return { nodeId, ...page, turns: [] }
+    }
+    const page = await callPaseo('read the conversation', () => this.paseo.agentTimeline(target.agentId, query))
+    const recorded = this.turnRecords.get(target.agentId)
+    const turnIds = new Set(page.items.flatMap((item) => (item.turnId ? [item.turnId] : [])))
+    const turns = [...turnIds].flatMap((turnId) => {
+      const turn = recorded?.get(turnId)
+      return turn ? [turn] : []
+    })
+    return { nodeId, ...page, turns }
+  }
+
+  // Kept for the process's lifetime: Paseo keeps no per-turn usage to read again.
+  private recordTurn(agentId: string, turn: AgentTurn): void {
+    let turns = this.turnRecords.get(agentId)
+    if (!turns) this.turnRecords.set(agentId, (turns = new Map()))
+    turns.delete(turn.turnId)
+    turns.set(turn.turnId, turn)
+    if (turns.size > TURN_RECORD_LIMIT) turns.delete(turns.keys().next().value!)
   }
 
   // The user's composer. Agents message each other with Paseo's own tools.
@@ -663,9 +683,17 @@ class PaseoAgentService implements SpadeAgentService {
           this.syncTimelineWatch()
         }
         return
-      case 'turn-usage': {
+      case 'turn-completed': {
+        if (!this.follows(event.agentId)) return
+        if (event.turnId !== null) {
+          this.recordTurn(event.agentId, { turnId: event.turnId, usage: event.usage, durationMs: event.durationMs })
+          // The node's conversation shows the turn's record with its items.
+          for (const entry of this.nodesByAgent.get(event.agentId) ?? []) {
+            if (entry.target.kind === 'agent') this.scheduleTimeline(entry.node.id)
+          }
+        }
         const snapshot = this.snapshots.get(event.agentId)
-        if (!snapshot || !this.follows(event.agentId)) return
+        if (!snapshot || !event.usage) return
         // As Paseo merges it into `lastUsage`.
         this.snapshots.set(event.agentId, { ...snapshot, usage: { ...snapshot.usage, ...event.usage } })
         this.updateAgentRuntimes(event.agentId)

@@ -95,8 +95,10 @@ const cases: Case[] = [
       toolKind: 'shell',
       status: 'failed',
       summary: 'rg -n Session src',
-      output: 'src/a.ts:2: Session\n[exit code 2]',
-      error: 'Tool call failed'
+      output: 'src/a.ts:2: Session',
+      error: 'Tool call failed',
+      size: { lines: 1, approxTokens: 5 },
+      facts: { exitCode: 2 }
     }
   },
   {
@@ -115,7 +117,9 @@ const cases: Case[] = [
       summary: '/work/app/docs/plan.md',
       output: '# Plan\n',
       path: '/work/app/docs/plan.md',
-      images: []
+      images: [],
+      size: { lines: 1, approxTokens: 2 },
+      facts: { offset: 1 }
     }
   },
   {
@@ -159,7 +163,8 @@ const cases: Case[] = [
         '-const b = 2',
         '+const b = 20',
         ' const c = 3'
-      ].join('\n')
+      ].join('\n'),
+      facts: { linesAdded: 1, linesRemoved: 1 }
     }
   },
   {
@@ -187,7 +192,9 @@ const cases: Case[] = [
     expected: {
       toolKind: 'edit',
       path: '/work/app/ok.txt',
-      diff: '--- /dev/null\n+++ b//work/app/ok.txt\n@@ -0,0 +1,2 @@\n+OK\n+DONE'
+      diff: '--- /dev/null\n+++ b//work/app/ok.txt\n@@ -0,0 +1,2 @@\n+OK\n+DONE',
+      size: { lines: 5, approxTokens: 16 },
+      facts: { linesAdded: 2, linesRemoved: 0 }
     }
   },
   {
@@ -200,7 +207,7 @@ const cases: Case[] = [
       status: 'completed',
       error: null
     },
-    expected: { toolKind: 'search', summary: 'resume template guidelines', input: 'resume template guidelines' }
+    expected: { toolKind: 'search', summary: 'resume template guidelines', input: 'resume template guidelines', size: null, facts: {} }
   },
   {
     name: 'grep search with file results',
@@ -236,7 +243,7 @@ const cases: Case[] = [
       status: 'completed',
       error: null
     },
-    expected: { callId: 'toolu_09', toolKind: 'subagent', summary: 'S1 shared core', input: 'S1 shared core', output: null }
+    expected: { callId: 'toolu_09', toolKind: 'subagent', summary: 'S1 shared core', input: 'S1 shared core', output: null, size: null, facts: { actions: 0 } }
   },
   {
     name: 'pi tool with an unknown detail and MCP-style output',
@@ -394,6 +401,61 @@ test('truncates oversized text with a visible marker inside the field bounds', (
   expect(message.text).toMatch(/…\[truncated \d+ characters\]$/)
   expect(tool.output!.length).toBeLessThanOrEqual(CONVERSATION_FIELD_LIMIT)
   expect(tool.output).toMatch(/…\[truncated \d+ characters\]$/)
+})
+
+test('measures a tool call’s whole output before truncating it, in lines and approximate tokens', () => {
+  const lines = Array.from({ length: 5_000 }, (_, index) => `line ${index + 1}`)
+  const output = `${lines.join('\n')}\n`
+  const tool = only({
+    type: 'tool_call',
+    callId: 'c',
+    name: 'Bash',
+    status: 'completed',
+    error: null,
+    detail: { type: 'shell', command: 'cat big.log', output, exitCode: 0 }
+  })
+
+  if (tool.kind !== 'tool-call') throw new Error('unexpected kind')
+  expect(tool.output!.length).toBeLessThanOrEqual(CONVERSATION_FIELD_LIMIT)
+  expect(tool.size).toEqual({ lines: 5_000, approxTokens: Math.ceil(output.length / 4) })
+  expect(tool.facts).toEqual({ exitCode: 0 })
+})
+
+test('keeps every fact Paseo reports for a call, and only those', () => {
+  const call = (detail: Record<string, unknown>) => {
+    const item = only({ type: 'tool_call', callId: 'c', name: 'x', status: 'completed', error: null, detail })
+    if (item.kind !== 'tool-call') throw new Error('unexpected kind')
+    return item
+  }
+  expect(
+    call({ type: 'search', query: 'TODO', toolName: 'grep', content: 'a\nb', numFiles: 2, numMatches: 7, durationMs: 31, truncated: true }).facts
+  ).toEqual({ files: 2, matches: 7, truncated: true, durationMs: 31 })
+  expect(call({ type: 'search', query: 'TODO', durationSeconds: 1.5 }).facts).toEqual({ durationMs: 1_500 })
+  expect(
+    call({ type: 'fetch', url: 'https://example.com', result: 'page', code: 404, codeText: 'Not Found', bytes: 2_048, durationMs: 830 }).facts
+  ).toEqual({ httpStatus: 404, httpStatusText: 'Not Found', bytes: 2_048, durationMs: 830 })
+  expect(call({ type: 'read', filePath: '/a.ts', content: 'x', offset: 100, limit: 50 }).facts).toEqual({ offset: 100, limit: 50 })
+  expect(
+    call({ type: 'sub_agent', description: 'Explore', log: 'done', actions: [{ index: 0, toolName: 'Read' }, { index: 1, toolName: 'Grep' }] }).facts
+  ).toEqual({ actions: 2 })
+  // A shell call without an exit code, and malformed numbers, report nothing.
+  expect(call({ type: 'shell', command: 'ls', exitCode: null }).facts).toEqual({})
+  expect(call({ type: 'search', query: 'q', numFiles: -1, numMatches: 'many' }).facts).toEqual({})
+  // A provider diff counts only hunk lines, across files.
+  const diff = ['--- a/x', '+++ b/x', '@@ -1,2 +1,2 @@', '-old', '+new', ' same', '--- a/y', '+++ b/y', '@@ -0,0 +1 @@', '+added'].join('\n')
+  expect(call({ type: 'edit', filePath: 'x', unifiedDiff: diff }).facts).toEqual({ linesAdded: 2, linesRemoved: 1 })
+})
+
+test('carries the turn Paseo reports for each row', () => {
+  const [first, second] = normalizeTimeline(
+    [
+      { item: { type: 'user_message', text: 'go' }, timestamp: TIMESTAMP, seqStart: 1, seqEnd: 1, turnId: 'turn-1' },
+      { item: { type: 'assistant_message', text: 'done' }, timestamp: TIMESTAMP, seqStart: 2, seqEnd: 2 }
+    ],
+    'epoch-a'
+  )
+  expect(first.turnId).toBe('turn-1')
+  expect(second).not.toHaveProperty('turnId')
 })
 
 test('keeps tool summaries to one bounded line', () => {

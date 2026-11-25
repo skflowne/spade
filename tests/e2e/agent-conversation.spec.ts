@@ -165,6 +165,89 @@ test('renders every conversation item kind', async () => {
   }
 })
 
+test('collapsed tool calls say what they did and how large their output is; a finished turn ends with its totals', async () => {
+  const session = await launchScripted()
+  const { page } = session
+  try {
+    const nodeId = await seedAgent(session)
+    const longOutput = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join('\n')
+    const turn = <T extends ConversationItem>(item: T): T => ({ ...item, turnId: 'T1' })
+    await pushRuntime(session.app, runtimeFor(session.projectId, nodeId))
+    await setTimeline(session.app, nodeId, {
+      epoch: 'e1',
+      olderCursor: null,
+      items: [
+        turn(items.user('u1', 'Check the parser')),
+        turn(items.tool('r1', { toolKind: 'read', name: 'Read', summary: 'src/parser.ts', path: 'src/parser.ts', output: 'export const parse = 1', size: { lines: 1, approxTokens: 6 }, facts: { offset: 100, limit: 50 } })),
+        turn(items.tool('s1', { toolKind: 'shell', name: 'Bash', summary: 'npm test', input: 'npm test', output: longOutput, status: 'failed', size: { lines: 400, approxTokens: 1_220 }, facts: { exitCode: 1 } })),
+        turn(items.tool('e1', { toolKind: 'edit', name: 'Edit', summary: 'src/parser.ts', path: 'src/parser.ts', diff: '@@ -1 +1 @@\n-old\n+new', size: { lines: 3, approxTokens: 6 }, facts: { linesAdded: 1, linesRemoved: 1 } })),
+        turn(items.assistant('a1', 'Fixed.'))
+      ],
+      turns: [{ turnId: 'T1', usage: { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.42 }, durationMs: 72_000 }]
+    })
+    const log = conversation(page, 'Agent')
+    const pane = (kind: string): Locator => log.getByTestId('conversation-pane').and(page.locator(`[data-tool-kind="${kind}"]`))
+
+    // A call with a path shows only the clickable path, without the summary repeating it.
+    const read = pane('read')
+    await expect(read.locator('.agent-pane__toggle')).toHaveAttribute('aria-expanded', 'false')
+    await expect(read.locator('.agent-pane__summary')).toHaveCount(0)
+    await expect(read.locator('.agent-pane__path button.rich-artifact')).toHaveText('src/parser.ts')
+    await expect(read.locator('.agent-pane__facts')).toHaveText(/offset 100\s*limit 50\s*1 line\s*≈6 tok/)
+    await expect(read.getByRole('group', { name: 'Tool call details' })).toHaveAttribute('title', 'Read from offset 100\nRead limit 50\n1 line of output\nAbout 6 tokens of output (characters ÷ 4)')
+    await expect(pane('shell').locator('.agent-pane__facts')).toHaveText(/exit 1\s*400 lines\s*≈1k tok/)
+    await expect(pane('shell').locator('.agent-fact--danger')).toHaveText('exit 1')
+    await expect(pane('edit').locator('.agent-pane__facts')).toHaveText(/\+1\s*−1\s*≈6 tok/)
+    // The header stays one row.
+    for (const kind of ['read', 'shell', 'edit']) {
+      const header = (await pane(kind).locator('.agent-pane__header').boundingBox())!
+      expect(header.height).toBeLessThan(40)
+    }
+
+    // "Show more" says how many lines are hidden: the first one it counts starts below the clipped edge.
+    const output = pane('shell').locator('.agent-tool__output').nth(1)
+    const more = pane('shell').getByRole('button', { name: /^Show \d+ more lines$/ })
+    await expect(more).toBeVisible()
+    const hidden = Number(/\d+/.exec((await more.textContent())!)![0])
+    const shown = 400 - hidden
+    expect(shown).toBeGreaterThan(1)
+    const tops = await output.evaluate((element, lines) => {
+      const text = element.textContent!
+      const top = (line: number): number => {
+        const start = text.indexOf(`line ${line}\n`)
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        let offset = 0
+        for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+          if (start < offset + node.data.length) {
+            const range = document.createRange()
+            range.setStart(node, start - offset)
+            range.setEnd(node, start - offset + 1)
+            return range.getBoundingClientRect().top
+          }
+          offset += node.data.length
+        }
+        throw new Error(`no line ${line}`)
+      }
+      return { edge: element.getBoundingClientRect().bottom, lastShown: top(lines), firstHidden: top(lines + 1) }
+    }, shown)
+    expect(tops.lastShown).toBeLessThan(tops.edge)
+    expect(tops.firstHidden).toBeGreaterThanOrEqual(tops.edge - 1)
+    await activate(page, 'Agent')
+    await more.click()
+    await expect(pane('shell').getByRole('button', { name: 'Show less' })).toBeVisible()
+
+    // The finished turn closes with Paseo's usage for it and the sums of its tool calls, after its last item.
+    const footer = log.getByTestId('agent-turn')
+    await expect(footer).toHaveCount(1)
+    await expect(footer).toHaveText(/1k in\s*46k cached\s*4k out\s*\$0\.42\s*1m 12s\s*3 tool calls\s*≈1k tok tool output/)
+    await expect(footer.getByRole('group', { name: 'Turn totals' })).toHaveAttribute('title', /^1,204 input tokens\n46,100 cached input tokens\n3,517 output tokens\nCost \$0\.42\n/)
+    const answer = (await log.getByRole('article', { name: 'Agent message' }).boundingBox())!
+    expect((await footer.boundingBox())!.y).toBeGreaterThan(answer.y + answer.height - 1)
+  } finally {
+    await session.app.close()
+  }
+})
+
 test('the conversation text size setting resizes every open conversation at once and leaves the chrome alone', async () => {
   const session = await launchScripted()
   const { page, app } = session
