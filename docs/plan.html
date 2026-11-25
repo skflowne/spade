@@ -647,9 +647,9 @@ const defaultConversationExpansion = {
 <li><strong>Legible default sizes.</strong> Each entity declares a default size that is readable at 100% zoom. Initial values, to be tuned during the build: agent conversation 640×720; collapsed agent 320×96; web page 960×640; image scaled to its aspect ratio with its longest side 560 (minimum shortest side 240); containers size to their members.</li>
 <li><strong>Reserved space.</strong> A placed node reserves its presented size plus spacing. Initial spacing: 96 between siblings and 160 between a parent and its children; trees are separated by at least 240.</li>
 <li><strong>Collapsed nodes reserve their expanded footprint.</strong> Expanding a node or branch must never overlap a neighbor.</li>
-<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot in the growth direction is used.</li>
-<li><strong>Trees grow rightward.</strong> A child is placed to the right of its parent. Siblings stack vertically in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them.</li>
-<li><strong>New roots</strong> go in the first free slot below the existing content of the target container, left-aligned.</li>
+<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot further along the row of siblings is used.</li>
+<li><strong>Trees grow downward.</strong> A child is placed below its parent. Siblings line up left to right in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them. A <code>child</code> edge runs from the parent's bottom to the child's top.</li>
+<li><strong>New roots</strong> start beside the existing trees of the target container, to their right, top-aligned.</li>
 <li><strong>User position is authoritative.</strong> Automatic layout never moves a node the user has placed or moved. A later explicit <code>Tidy branch</code> command may re-lay out one branch on request; it is not required for v1.</li>
 <li><strong>Containers fit and keep gutters.</strong> Groups and projects auto-fit their members with padding and preserve the navigation gutters of §6.</li>
 <li><strong>Viewport on spawn.</strong> After a user-initiated spawn, the canvas centers the new node at a readable zoom; it does not fit-all. Nodes created by agents never take over the viewport.</li>
@@ -657,9 +657,10 @@ const defaultConversationExpansion = {
 <h3 id="layout-tuning">Placement as built</h3>
 <p>B2 kept the initial sizes and spacing and settled the cases the rules above left open:</p>
 <ul>
-<li>A first child is top-aligned with its parent. A later sibling starts below the lowest extent of the earlier siblings' subtrees, plus sibling spacing.</li>
-<li>When the natural slot is taken, the new node slides down in the same column to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
-<li>A new root goes 240 below the lowest existing content, left-aligned with the leftmost node.</li>
+<li>A first child is left-aligned with its parent, 160 below it. A later sibling starts right of the rightmost extent of the earlier siblings' subtrees, plus sibling spacing, in the same row.</li>
+<li>When the natural slot is taken, the new node slides right in the same row to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
+<li>A new root goes 240 right of the rightmost existing content, top-aligned with the topmost node.</li>
+<li>An agent created from an agent node starts a new tree beside that node: 240 to its right, top-aligned, sliding right past anything in the way.</li>
 <li>Archived nodes reserve no space.</li>
 <li>Centering a new node uses the canvas area left free by the breadcrumb bar and the minimap (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>
