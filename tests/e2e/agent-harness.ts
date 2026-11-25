@@ -74,6 +74,7 @@ export async function installAgentScript(app: ElectronApplication): Promise<void
         'agents.setModel',
         'agents.setThinking',
         'agents.expandChild',
+        'agents.close',
         'agents.refreshConnection'
       ]) {
         handle(method, () => script.replies[method] ?? { ok: true })

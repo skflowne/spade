@@ -194,26 +194,36 @@ export async function expectClearOfOverview(page: Page, element: Locator): Promi
 
 type Box = { x: number; y: number; width: number; height: number }
 
-// The part of the canvas no overlay covers, in page coordinates: above the view controls, which sit on top of
-// the minimap when it is shown. Measured from the rendered overlays, independently of how the canvas computes
-// its focus.
-export async function unobstructedArea(page: Page): Promise<Box> {
+// The parts of the canvas no overlay covers, in page coordinates: the full width above the view controls (which
+// sit on top of the minimap when it is shown), or the full height left of them. Measured from the rendered
+// overlays, independently of how the canvas computes its focus.
+export type UnobstructedSide = 'above' | 'beside'
+
+export async function unobstructedArea(page: Page, side: UnobstructedSide = 'above'): Promise<Box> {
   const pane = (await page.getByTestId('canvas').boundingBox())!
-  const bottom = (await viewControls(page).boundingBox())!.y
-  return { x: pane.x, y: pane.y, width: pane.width, height: bottom - pane.y }
+  const overview = (await viewControls(page).boundingBox())!
+  return side === 'above'
+    ? { x: pane.x, y: pane.y, width: pane.width, height: overview.y - pane.y }
+    : { x: pane.x, y: pane.y, width: overview.x - pane.x, height: pane.height }
 }
 
-// The element's center sits on the center of the unobstructed canvas area, within a few pixels.
-export async function expectCenteredInView(page: Page, element: Locator): Promise<void> {
+// The element's center sits on the center of an unobstructed canvas area, within a few pixels: the given one, or
+// without one either (focus picks the area that shows the node largest).
+export async function expectCenteredInView(page: Page, element: Locator, side?: UnobstructedSide): Promise<void> {
   await expect
     .poll(async () => {
       const box = await element.boundingBox()
       if (!box) return Number.POSITIVE_INFINITY
-      const area = await unobstructedArea(page)
-      return Math.max(
-        Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
-        Math.abs(box.y + box.height / 2 - (area.y + area.height / 2))
+      const offsets = await Promise.all(
+        (side ? [side] : (['above', 'beside'] as const)).map(async (candidate) => {
+          const area = await unobstructedArea(page, candidate)
+          return Math.max(
+            Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
+            Math.abs(box.y + box.height / 2 - (area.y + area.height / 2))
+          )
+        })
       )
+      return Math.min(...offsets)
     })
     .toBeLessThan(3)
 }

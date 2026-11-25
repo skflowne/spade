@@ -2,19 +2,20 @@ import { Component, memo, useCallback, useEffect, useId, useMemo, useState, type
 import { Handle, NodeResizer, Position, useReactFlow, useStore, type Node, type NodeProps } from '@xyflow/react'
 import type { CanvasNode } from '@shared/domain'
 import { entityRenderers, resolveEntity } from '../entities'
-import type { EntityHost, NodeStatus } from '../entities/types'
-import { useDrawerOpen, useSpadeStore } from '../store/hooks'
+import type { EntityHost, EntityMenuAction, NodeStatus } from '../entities/types'
+import { useDrawerOpen, useRestorable, useSpadeStore } from '../store/hooks'
 import { DetailList } from '../ui/fields'
 import { MenuButton, type MenuItem } from '../ui/Menu'
+import { usePrompts } from '../ui/prompts'
 import { StatusBadge } from '../ui/StatusBadge'
 import { useAgentChange, useCanvasActions, useCanvasInteraction, useCanvasProject } from './CanvasContext'
 import { archivedEntryOf } from './model/archivedNodes'
 import { canvasIndex } from './model/canvasIndex'
 import { detailForZoom } from './model/levelOfDetail'
+import { NODE_VIEW_KEYS, type NodeViewAction } from './model/shortcuts'
 import { useNodeMenuItems } from './nodeMenu'
-import { RelatedMenu } from './RelatedMenu'
 import type { NodeView } from './viewModel'
-import { icons } from '../ui/icons'
+import { icons, type Icon } from '../ui/icons'
 import { EntityTypeIcon } from '../entities/EntityTypeIcon'
 
 export type EntityNodeData = { record: CanvasNode; view: NodeView }
@@ -24,7 +25,7 @@ export type EntityFlowNode = Node<EntityNodeData, 'entity'>
 export const DRAG_HANDLE_CLASS = 'spade-node__drag'
 // The smallest size the resize grips allow. A UI constraint on resizing by hand, not a rule on node records:
 // commands from agents or the CLI may store any positive size.
-const MIN_RESIZE_SIZE = { width: 240, height: 140 }
+export const MIN_RESIZE_SIZE = { width: 240, height: 140 }
 
 // The generic node wrapper (plan §6, container-owned behavior) around every entity body. Memoized: React Flow
 // re-renders its node wrappers whenever the canvas's handlers or other nodes change; this node and its body
@@ -40,6 +41,8 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
   const [status, setStatus] = useState<NodeStatus | null>(null)
   const [attention, setAttention] = useState(false)
   const store = useSpadeStore()
+  const prompts = usePrompts()
+  const restorable = useRestorable(id)
   // A primitive selector: the node re-renders when the zoom crosses the threshold, not on every zoom frame.
   const detail = useStore((state) => detailForZoom(state.transform[2]))
   const agentChange = useAgentChange(id)
@@ -60,12 +63,17 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
       requestSpawn: actions.requestSpawn,
       focusNode: (nodeId) => actions.focusNode(nodeId),
       setStatus,
-      notify: (message) => store.notify(message)
+      notify: (message) => store.notify(message),
+      confirm: prompts.confirm
     }),
-    [actions, store]
+    [actions, store, prompts]
   )
 
-  const menuItems = useNodeMenuItems({ record, view, host, resolved })
+  const menuItems = useNodeMenuItems({ record, view, host, resolved, restorable })
+  const closeAction =
+    resolved.kind === 'ready' && resolved.renderer.closeAction
+      ? resolved.renderer.closeAction({ node: record, config: resolved.config, project, canvas: actions.getCanvas(), host })
+      : null
 
   const Status = resolved.kind === 'ready' ? resolved.renderer.Status : undefined
   const className = [
@@ -134,6 +142,9 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             <NodeTitle id={titleId} record={record} />
             <p className="spade-node__meta">
               <span className="spade-node__type">{typeName}</span>
+              {record.branchCollapsed && view.hiddenDescendantCount > 0 ? (
+                <span className="spade-node__hidden"> · {view.hiddenDescendantCount} hidden</span>
+              ) : null}
               {agentChange ? (
                 <span
                   className="spade-node__agent-change"
@@ -164,7 +175,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             ) : null}
             {status ? <StatusBadge status={status} /> : null}
           </div>
-          <NodeControls record={record} view={view} menuItems={menuItems} />
+          <NodeControls record={record} restorable={restorable} closeAction={closeAction} menuItems={menuItems} />
         </header>
         {view.parentArchived ? <ParentArchived nodeId={id} /> : null}
         {record.collapsed ? null : (
@@ -246,50 +257,56 @@ function NodeTitle({ id, record }: { id: string; record: CanvasNode }): React.JS
   )
 }
 
+// The header's buttons: the node's view (readable focus, fit, full height, restore), its close button when its
+// type has one, and its ⋯ menu. Everything else a node can do is in that menu.
 function NodeControls({
   record,
-  view,
+  restorable,
+  closeAction,
   menuItems
 }: {
   record: CanvasNode
-  view: NodeView
+  restorable: boolean
+  closeAction: EntityMenuAction | null
   menuItems: () => MenuItem[]
 }): React.JSX.Element {
   const actions = useCanvasActions()
-  const nodeId = record.id
-  const hasChildren = view.childCount > 0
-  const branchHidden = record.branchCollapsed
-  const run = (command: Parameters<typeof actions.execute>[0]): void => void actions.execute(command)
+  const viewButton = (action: NodeViewAction, label: string, description: string, Glyph: Icon): React.JSX.Element => (
+    <button
+      type="button"
+      className="cr-icon-button"
+      aria-label={label}
+      title={`${description} (${NODE_VIEW_KEYS[action]})`}
+      onClick={(event) => {
+        event.stopPropagation()
+        actions.viewNode(record.id, action)
+      }}
+    >
+      <Glyph />
+    </button>
+  )
 
   return (
     <div className="spade-node__controls nodrag">
-      <RelatedMenu record={record} referenceCount={view.referenceCount} />
-      {hasChildren ? (
+      {record.collapsed ? null : viewButton('focus', 'Focus', 'Focus: fill the screen at 100%', icons.focus)}
+      {viewButton('fit', 'Fit', 'Fit', icons.fit)}
+      {viewButton('full-height', 'Full height', 'Full height', icons.fullHeight)}
+      {restorable ? viewButton('restore', 'Restore size', 'Restore the size from before focus', icons.restoreSize) : null}
+      {closeAction ? (
         <button
           type="button"
-          className={branchHidden ? 'cr-icon-button spade-node__branch spade-node__branch--hidden' : 'cr-icon-button spade-node__branch'}
-          aria-label={branchHidden ? `Expand branch (${view.hiddenDescendantCount} hidden)` : 'Collapse branch'}
-          title={branchHidden ? `Expand branch (${view.hiddenDescendantCount} hidden)` : 'Collapse branch'}
+          className="cr-icon-button"
+          aria-label={closeAction.label}
+          title={closeAction.label}
+          disabled={closeAction.disabled}
           onClick={(event) => {
             event.stopPropagation()
-            run({ type: branchHidden ? 'expandBranch' : 'collapseBranch', nodeId })
+            closeAction.onSelect()
           }}
         >
-          {branchHidden ? `+${view.hiddenDescendantCount}` : <icons.collapseBranch />}
+          <icons.close />
         </button>
       ) : null}
-      <button
-        type="button"
-        className="cr-icon-button"
-        aria-label={record.collapsed ? 'Expand node' : 'Collapse node'}
-        title={record.collapsed ? 'Expand node' : 'Collapse node'}
-        onClick={(event) => {
-          event.stopPropagation()
-          run({ type: record.collapsed ? 'expandNode' : 'collapseNode', nodeId })
-        }}
-      >
-        {record.collapsed ? <icons.collapsed /> : <icons.expanded />}
-      </button>
       <MenuButton label="Node actions" menuLabel={`Actions for ${record.title}`} className="cr-icon-button" items={menuItems}>
         <icons.more />
       </MenuButton>

@@ -25,6 +25,7 @@ import {
   renderedViewport,
   scratchDirectory,
   appState,
+  unobstructedArea,
   viewControls,
   type Spade
 } from './ui-harness'
@@ -68,9 +69,15 @@ async function expectCentered(page: Page, title: string): Promise<void> {
   await expectCenteredInView(page, canvasNode(page, title))
 }
 
+// The Related nodes submenu of the node's ⋯ menu.
+async function openRelated(page: Page, title: string): Promise<Locator> {
+  await canvasNode(page, title).getByRole('button', { name: 'Node actions' }).click()
+  await page.getByRole('menu', { name: `Actions for ${title}` }).getByRole('menuitem', { name: /^Related nodes/ }).click()
+  return page.getByRole('menu', { name: /^Related nodes/ })
+}
+
 async function relatedMenu(page: Page, title: string, item: string | RegExp): Promise<void> {
-  await canvasNode(page, title).getByTestId('related-nodes').click()
-  await page.getByRole('menu', { name: `Related to ${title}` }).getByRole('menuitem', { name: item }).click()
+  await (await openRelated(page, title)).getByRole('menuitem', { name: item }).click()
 }
 
 async function controlCall(userData: string, method: string, params: unknown, agentId: string): Promise<{ ok: boolean }> {
@@ -227,7 +234,7 @@ test('searches by title, type and agent status with the keyboard, and opens the 
     await seed(page, 'Helper', { seed: agentSeed('agent-helper') })
     await fitAll(page)
     await execute(page, { type: 'archiveNode', nodeId: await nodeIdByTitle(page, 'Hidden gem') })
-    await canvasNode(page, 'Root').getByRole('button', { name: 'Collapse branch' }).click()
+    await nodeMenu(page, 'Root', 'Collapse branch')
     await expect(canvasNode(page, 'Needle')).toHaveCount(0)
 
     await page.getByTestId('canvas').click({ position: { x: 5, y: 5 } })
@@ -266,14 +273,18 @@ test('focuses a node larger than the free canvas area clear of the minimap and t
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    await seed(page, 'Large', { seed: { size: { width: 960, height: 640 }, position: { x: 0, y: 0 } } })
+    await seed(page, 'Large', { seed: { size: { width: 960, height: 800 }, position: { x: 0, y: 0 } } })
     await seed(page, 'Small', { seed: { position: { x: 1400, y: 0 } } })
     await fitAll(page)
 
     await searchInput(page).fill('Large')
     await page.keyboard.press('Enter')
     const node = canvasNode(page, 'Large')
-    await expectCentered(page, 'Large')
+    // Only the overview's corner is kept free, not a band across the canvas: the node is shown larger in the
+    // full height beside it than it could be above it.
+    await expectCenteredInView(page, node, 'beside')
+    const above = await unobstructedArea(page, 'above')
+    expect((await node.boundingBox())!.height).toBeGreaterThan(above.height)
     await expectClearOfOverview(page, node)
     await expectClearOfOverview(page, node.locator('.react-flow__resize-control.bottom.right'))
     const header = (await nodeHeader(page, 'Large').boundingBox())!
@@ -316,6 +327,87 @@ test('nodes arriving on a canvas opened empty never move the view: it stays wher
     await seed(page, 'Later', { seed: { position: { x: -2400, y: -1600 } } })
     await settled('Later')
     expect(await renderedViewport(page)).toEqual(focused)
+
+test('readable focus resizes a node to fill the free canvas area at 100%, and restore returns its exact rect', async () => {
+  const spade = await launchWithProject()
+  const { page } = spade
+  try {
+    // A maximized window.
+    await page.setViewportSize({ width: 1920, height: 1040 })
+    const rect = { position: { x: 40, y: 60 }, size: { width: 400, height: 300 } }
+    await seed(page, 'Reader', { seed: rect })
+    await seed(page, 'Other', { seed: { position: { x: 1400, y: 0 } } })
+    await fitAll(page)
+    const node = canvasNode(page, 'Reader')
+    const reader = async (): Promise<{ position: unknown; size: unknown }> => {
+      const record = (await readCanvas(page)).nodes.find((candidate) => candidate.title === 'Reader')!
+      return { position: record.position, size: record.size }
+    }
+
+    // The header holds the view buttons and the menu; Restore appears once there is something to restore.
+    await expect(nodeHeader(page, 'Reader').getByRole('button')).toHaveCount(4)
+    await expect(nodeHeader(page, 'Reader').getByRole('button', { name: 'Restore size' })).toHaveCount(0)
+    await nodeHeader(page, 'Reader').getByRole('button', { name: 'Focus' }).click()
+    await expect.poll(async () => (await renderedViewport(page)).zoom).toBe(1)
+    // At 100% the node fills the larger free area (the full height beside the overview), less small margins.
+    const area = await unobstructedArea(page, 'beside')
+    await expect
+      .poll(async () => {
+        const box = (await node.boundingBox())!
+        return [box.x - area.x, box.y - area.y, area.x + area.width - (box.x + box.width), area.y + area.height - (box.y + box.height)]
+          .map((gap) => Math.round(gap))
+      })
+      .toEqual([16, 16, 16, 16])
+    await expectClearOfOverview(page, node)
+    // It was resized through canvas commands: the record has the new size, the position is kept.
+    await expect.poll(async () => (await reader()).size).toEqual({ width: Math.round(area.width) - 32, height: Math.round(area.height) - 32 })
+    expect((await reader()).position).toEqual(rect.position)
+
+    // Focusing again keeps the rect from before the first focus; moving the focused node does not change it.
+    await page.keyboard.press('Alt+1')
+    await execute(page, { type: 'moveNodes', moves: [{ nodeId: await nodeIdByTitle(page, 'Reader'), position: { x: 90, y: 90 } }] })
+    await nodeHeader(page, 'Reader').getByRole('button', { name: 'Restore size' }).click()
+    await expect.poll(reader).toEqual(rect)
+    await expect(nodeHeader(page, 'Reader').getByRole('button', { name: 'Restore size' })).toHaveCount(0)
+    await expectCentered(page, 'Reader')
+  } finally {
+    await spade.app.close()
+  }
+})
+
+test('the view shortcuts act on the current node: Alt+1 focus, Alt+2 fit, Alt+3 full height, Alt+0 restore', async () => {
+  const spade = await launchWithProject()
+  const { page } = spade
+  try {
+    const rect = { position: { x: 0, y: 0 }, size: { width: 400, height: 500 } }
+    await seed(page, 'Current', { seed: rect })
+    await fitAll(page)
+    const node = canvasNode(page, 'Current')
+    await nodeHeader(page, 'Current').click({ position: { x: 60, y: 10 } })
+
+    await page.keyboard.press('Alt+2')
+    // Fit: the whole node as large as the free area allows, past 100%.
+    await expect.poll(async () => (await renderedViewport(page)).zoom).toBeGreaterThan(1)
+    await expectCenteredInView(page, node, 'beside')
+    await page.keyboard.press('Alt+3')
+    const area = await unobstructedArea(page, 'beside')
+    await expect.poll(async () => Math.round((await node.boundingBox())!.height)).toBe(Math.round(area.height) - 32)
+
+    await page.keyboard.press('Alt+1')
+    await expect.poll(async () => (await renderedViewport(page)).zoom).toBe(1)
+    await expect.poll(async () => Math.round((await node.boundingBox())!.height)).toBe(Math.round(area.height) - 32)
+    await page.keyboard.press('Alt+0')
+    await expect
+      .poll(async () => {
+        const record = (await readCanvas(page)).nodes.find((candidate) => candidate.title === 'Current')!
+        return { position: record.position, size: record.size }
+      })
+      .toEqual(rect)
+
+    await canvasSidebar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(help).toContainText('Focus the current node')
+    await expect(help).toContainText("Restore the current node's size")
   } finally {
     await spade.app.close()
   }
@@ -389,12 +481,8 @@ test('follows edges from node chrome, steps between related nodes by keyboard, a
     await expectCentered(page, 'First')
     await relatedMenu(page, 'First', /Root/)
     await expectCentered(page, 'Root')
-    const menu = async (): Promise<Locator> => {
-      await canvasNode(page, 'Root').getByTestId('related-nodes').click()
-      return page.getByRole('menu', { name: 'Related to Root' })
-    }
-    const rootMenu = await menu()
-    await expect(rootMenu.getByRole('menuitem')).toContainText(['None: this node is a root', 'First', 'Second', 'Connect existing…'])
+    const rootMenu = await openRelated(page, 'Root')
+    await expect(rootMenu.getByRole('menuitem')).toContainText(['None: this node is a root', 'First', 'Second', 'None'])
     await rootMenu.getByRole('menuitem', { name: /Second/ }).click()
     await expectCentered(page, 'Second')
 
@@ -432,11 +520,11 @@ test('follows edges from node chrome, steps between related nodes by keyboard, a
     // Collapsing the node whose body has the input gives the input back to the canvas.
     await nodeBody(page, 'First').click()
     await expect(nodeBody(page, 'First')).toHaveAttribute('data-active', 'true')
-    await canvasNode(page, 'First').getByRole('button', { name: 'Collapse node' }).click()
+    await nodeMenu(page, 'First', 'Collapse node')
     await expect(nodeBody(page, 'First')).toHaveCount(0)
     await page.keyboard.press('Alt+ArrowUp')
     await expectCentered(page, 'Root')
-    await canvasNode(page, 'First').getByRole('button', { name: 'Expand node' }).click()
+    await nodeMenu(page, 'First', 'Expand node')
     await expect(nodeBody(page, 'First')).toHaveAttribute('data-active', 'false')
 
     await canvasSidebar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
@@ -469,11 +557,16 @@ test('connects an existing node by a labelled reference, counts it on both nodes
     await expect
       .poll(async () => (await readCanvas(page)).edges.filter((edge) => edge.relation === 'references').map((edge) => edge.label))
       .toEqual(['follows'])
+    // The node menu counts the references of each end.
     for (const title of ['Spec', 'Builder']) {
-      await expect(canvasNode(page, title).getByTestId('reference-count')).toHaveText('1')
+      await canvasNode(page, title).getByRole('button', { name: 'Node actions' }).click()
+      await expect(page.getByRole('menu', { name: `Actions for ${title}` }).getByRole('menuitem', { name: /^Related nodes/ })).toHaveText(
+        'Related nodes (1 reference)'
+      )
+      await page.keyboard.press('Escape')
     }
-    await canvasNode(page, 'Spec').getByTestId('related-nodes').click()
-    await expect(page.getByRole('menu', { name: 'Related to Spec' }).getByRole('menuitem', { name: /Builder/ })).toContainText('follows')
+    await expect((await openRelated(page, 'Spec')).getByRole('menuitem', { name: /Builder/ })).toContainText('follows')
+    await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
 
     const edge = page.locator('.react-flow__edge.spade-edge--references')
@@ -483,7 +576,9 @@ test('connects an existing node by a labelled reference, counts it on both nodes
     await expect(edge).toHaveClass(/selected/)
     await page.getByRole('toolbar', { name: 'Reference' }).getByRole('button', { name: 'Remove reference' }).click()
     await expect(edge).toHaveCount(0)
-    await expect(canvasNode(page, 'Spec').getByTestId('reference-count')).toHaveCount(0)
+    await canvasNode(page, 'Spec').getByRole('button', { name: 'Node actions' }).click()
+    await expect(page.getByRole('menu', { name: 'Actions for Spec' }).getByRole('menuitem', { name: /^Related nodes/ })).toHaveText('Related nodes')
+    await page.keyboard.press('Escape')
     expect((await readCanvas(page)).edges).toEqual([])
     await expectNoNotice(page)
   } finally {

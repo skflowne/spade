@@ -96,6 +96,11 @@ export function useDrawerOpen(nodeId: string): boolean {
   return useStoreState((state) => state.session.openDrawers.has(nodeId))
 }
 
+// Whether readable focus resized the node and Restore can return it to its previous rect.
+export function useRestorable(nodeId: string): boolean {
+  return useStoreState((state) => state.session.preFocusRects.has(nodeId))
+}
+
 export function useSession(): SessionPreferences {
   return useStoreState((state) => state.session)
 }

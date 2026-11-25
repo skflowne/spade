@@ -40,8 +40,8 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
   )
 
   useEffect(() => {
-    agentNodeHandles.set(node.id, { runtime, notify: (message) => store.notify(message), getCanvas: actions.getCanvas })
-  }, [node.id, runtime, store, actions])
+    agentNodeHandles.set(node.id, { runtime, notify: (message) => store.notify(message) })
+  }, [node.id, runtime, store])
   useEffect(() => () => void agentNodeHandles.delete(node.id), [node.id])
 
   useEffect(() => {

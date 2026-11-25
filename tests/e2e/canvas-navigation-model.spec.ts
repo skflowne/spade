@@ -400,6 +400,16 @@ test.describe('keyboard shortcuts', () => {
     expect(canvasShortcut(chord({ code: 'BracketRight', altKey: true }))).toEqual({ kind: 'related', direction: 'next-sibling' })
   })
 
+  test('maps the node view chords by physical digit key, whatever the layout prints', () => {
+    // An AZERTY digit row prints symbols without Shift.
+    expect(canvasShortcut(chord({ code: 'Digit1', key: '&', altKey: true }))).toEqual({ kind: 'node-view', action: 'focus' })
+    expect(canvasShortcut(chord({ code: 'Digit2', altKey: true }))).toEqual({ kind: 'node-view', action: 'fit' })
+    expect(canvasShortcut(chord({ code: 'Digit3', altKey: true }))).toEqual({ kind: 'node-view', action: 'full-height' })
+    expect(canvasShortcut(chord({ code: 'Digit0', altKey: true }))).toEqual({ kind: 'node-view', action: 'restore' })
+    expect(canvasShortcut(chord({ code: 'Digit1' }))).toBeNull()
+    expect(canvasShortcut(chord({ code: 'Digit4', altKey: true }))).toBeNull()
+  })
+
   test('leaves plain, shifted, and other modified keys to text editing', () => {
     expect(canvasShortcut(chord({ code: 'ArrowLeft' }))).toBeNull()
     expect(canvasShortcut(chord({ code: 'ArrowLeft', altKey: true, shiftKey: true }))).toBeNull()

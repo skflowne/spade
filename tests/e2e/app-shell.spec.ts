@@ -155,6 +155,7 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
       projects: ['changeRoot', 'open', 'remove', 'rename', 'select'],
       canvas: ['execute', 'get', 'onChanged', 'setOpenDrawers'],
       agents: [
+        'close',
         'expandChild',
         'getRuntimes',
         'getTimeline',

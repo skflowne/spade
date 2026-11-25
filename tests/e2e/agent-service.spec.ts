@@ -1190,6 +1190,70 @@ test('removing or archiving agent nodes never touches Paseo, and a removed node 
   })
 })
 
+test('closing an agent archives it in Paseo and removes its node, so its owner no longer lists it', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const rootNodeId = await spawnRoot(session, project)
+    paseo.agents.set('child', snapshot('child', { parentAgentId: 'spawned-1' }))
+    paseo.agents.set('sibling', snapshot('sibling', { parentAgentId: 'spawned-1' }))
+    paseo.updated('child', true)
+    paseo.updated('sibling', true)
+    await session.service.whenIdle()
+    const child = await session.service.expandChildAgent(rootNodeId, 'child', user)
+    await session.service.whenIdle()
+
+    await session.service.closeAgent(child.nodeId, user)
+    expect(paseo.calls.filter((call) => call.startsWith('archiveAgent'))).toEqual(['archiveAgent child'])
+    expect(paseo.agents.get('child')?.archivedAt).toBe(OLD)
+    await session.service.whenIdle()
+    expect((await canvasOf(session, project)).nodes.map((node) => node.id)).toEqual([rootNodeId])
+    expect(runtimeOf(session, project, rootNodeId)!.children.map((entry) => entry.agentId)).toEqual(['sibling'])
+    // Paseo's own report of the archive changes nothing more.
+    paseo.updated('child')
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, rootNodeId)!.children.map((entry) => entry.agentId)).toEqual(['sibling'])
+
+    // An agent without an owner closes the same way.
+    await session.service.closeAgent(rootNodeId, user)
+    expect(paseo.calls.filter((call) => call.startsWith('archiveAgent'))).toEqual(['archiveAgent child', 'archiveAgent spawned-1'])
+    expect((await canvasOf(session, project)).nodes).toEqual([])
+    await session.service.whenIdle()
+    expect(session.service.runtimes(project.id)).toEqual([])
+  })
+})
+
+test('an agent Paseo cannot archive keeps its node; one Paseo no longer has only loses its node', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const rootNodeId = await spawnRoot(session, project)
+    paseo.subagents.set('spawned-1', { observable: true, subagents: [subagent('toolu_1')] })
+    paseo.updated('spawned-1')
+    await session.service.whenIdle()
+    const opened = await session.service.openProviderSubagent(rootNodeId, 'toolu_1', user)
+
+    // A provider sub-agent is not a Paseo agent: it goes back to its owner's list instead.
+    expect((await rejection(session.service.closeAgent(opened.nodeId, user))).code).toBe('unsupported-agent-action')
+    expect((await rejection(session.service.closeAgent('no-such-node', user))).code).toBe('unknown-node')
+
+    paseo.drop()
+    await session.service.whenIdle()
+    expect((await rejection(session.service.closeAgent(rootNodeId, user))).code).toBe('paseo-unavailable')
+    expect((await canvasOf(session, project)).nodes.map((node) => node.id)).toEqual([rootNodeId, opened.nodeId])
+
+    paseo.agents.delete('spawned-1')
+    paseo.connect()
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, rootNodeId)?.resourceState).toBe('missing')
+    const callsBefore = paseo.calls.length
+    await session.service.closeAgent(rootNodeId, user)
+    expect(paseo.calls.slice(callsBefore).filter((call) => call.startsWith('archiveAgent'))).toEqual([])
+    // Its delegated sub-agent node goes with it, as with any removal of an agent node.
+    expect((await canvasOf(session, project)).nodes).toEqual([])
+  })
+})
+
 test('providers are listed for the project root and cached briefly, until the connection is made again', async () => {
   await withFixture(async ({ projectDirectory, open }) => {
     const paseo = new FakePaseo()

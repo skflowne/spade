@@ -145,6 +145,7 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
       ),
     'agents.expandChild': (ownerNodeId, agentId) =>
       result(() => agents.expandChildAgent(args.id(ownerNodeId, 'ownerNodeId'), args.id(agentId, 'agentId'), USER)),
+    'agents.close': (nodeId) => result(() => agents.closeAgent(args.id(nodeId, 'nodeId'), USER)),
     'agents.refreshConnection': () => result(async () => ({ connection: await agents.refreshConnection() })),
 
     'files.inspectPath': (projectId, path, options) =>

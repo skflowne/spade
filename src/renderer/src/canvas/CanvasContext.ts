@@ -4,6 +4,7 @@ import type { Canvas, Point, Project, Rect } from '@shared/domain'
 import type { SpawnRequest } from '../entities/types'
 import type { MenuItem } from '../ui/Menu'
 import type { AgentChange } from './model/activityView'
+import type { NodeViewAction } from './model/shortcuts'
 import type { FocusMode } from './viewportMath'
 
 // What everything inside one project's canvas (node wrappers, dialogs, overlays, its sidebar section, extensions) can use.
@@ -28,6 +29,10 @@ export type CanvasActions = {
   // when it was just created), selects it, and records it in the focus history. Default mode: 'readable'.
   // Archived nodes cannot be focused.
   focusNode(nodeId: string, mode?: FocusMode): void
+  // A node's view buttons. `fit` and `full-height` are focus moves in that mode. `focus` is readable focus: the
+  // node is resized, through canvas commands, to fill the free canvas area at 100% zoom, remembering the rect
+  // it had for `restore` to return it to. A collapsed node is only centered.
+  viewNode(nodeId: string, action: NodeViewAction): void
   // Moves through the focus history, skipping nodes that can no longer be focused.
   goBack(): void
   goForward(): void

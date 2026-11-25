@@ -8,10 +8,14 @@ import {
   ArrowRightIcon,
   ArrowSquareOutIcon,
   ArrowUpIcon,
+  ArrowsOutLineVerticalIcon,
   CaretDownIcon,
   CaretRightIcon,
+  CornersInIcon,
+  CornersOutIcon,
   CpuIcon,
   DotsThreeIcon,
+  FrameCornersIcon,
   GearIcon,
   GlobeIcon,
   ImageIcon,
@@ -21,7 +25,6 @@ import {
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   MapTrifoldIcon,
-  MinusSquareIcon,
   NoteIcon,
   PlusIcon,
   QuestionIcon,
@@ -55,7 +58,12 @@ export const icons = {
   // Disclosure: a node, a conversation section
   expanded: CaretDownIcon,
   collapsed: CaretRightIcon,
-  collapseBranch: MinusSquareIcon,
+
+  // A node's view: readable focus, fit, full height, and restoring the size from before focus
+  focus: CornersOutIcon,
+  fit: FrameCornersIcon,
+  fullHeight: ArrowsOutLineVerticalIcon,
+  restoreSize: CornersInIcon,
 
   // Actions
   add: PlusIcon,

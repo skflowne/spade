@@ -525,8 +525,8 @@ test('contains a failing body to its node and shows it again after the node chan
 
     // So does Retry, once whatever failed works again.
     await breakText()
-    await canvasNode(page, 'Fragile').getByRole('button', { name: 'Collapse node' }).click()
-    await canvasNode(page, 'Fragile').getByRole('button', { name: 'Expand node' }).click()
+    await nodeMenu(page, 'Fragile', 'Collapse node')
+    await nodeMenu(page, 'Fragile', 'Expand node')
     await expect(text).toHaveValue('Shown again')
     await change('Unshowable')
     await expect(failure).toBeVisible()
@@ -576,22 +576,22 @@ test('reparents, collapses, renames and removes through node chrome, surfacing a
     await move.getByRole('button', { name: 'Move' }).click()
     await expect.poll(() => parentTitleOf(page, 'Loose')).toBeNull()
 
-    // Collapse and expand the branch.
-    await canvasNode(page, 'Root').getByRole('button', { name: 'Collapse branch' }).click()
+    // Collapse and expand the branch; the header counts what it hides.
+    await nodeMenu(page, 'Root', 'Collapse branch')
     await expect(canvasNode(page, 'Middle')).toHaveCount(0)
     await expect(canvasNode(page, 'Leaf')).toHaveCount(0)
-    const expandBranch = canvasNode(page, 'Root').getByRole('button', { name: 'Expand branch (2 hidden)' })
-    await expect(expandBranch).toBeVisible()
-    await expandBranch.click()
+    await expect(nodeHeader(page, 'Root')).toContainText('2 hidden')
+    await nodeMenu(page, 'Root', 'Expand branch (2 hidden)')
     await expect(canvasNode(page, 'Leaf')).toBeVisible()
+    await expect(nodeHeader(page, 'Root')).not.toContainText('hidden')
 
     // Collapse a single node to its header.
-    await canvasNode(page, 'Leaf').getByRole('button', { name: 'Collapse node' }).click()
+    await nodeMenu(page, 'Leaf', 'Collapse node')
     await expect(nodeBody(page, 'Leaf')).toHaveCount(0)
     const zoom = (await renderedViewport(page)).zoom
     const collapsed = (await canvasNode(page, 'Leaf').boundingBox())!
     expect(collapsed.height / zoom).toBeCloseTo(96, 0)
-    await canvasNode(page, 'Leaf').getByRole('button', { name: 'Expand node' }).click()
+    await nodeMenu(page, 'Leaf', 'Expand node')
     await expect(nodeBody(page, 'Leaf')).toBeVisible()
 
     // Inline rename.
