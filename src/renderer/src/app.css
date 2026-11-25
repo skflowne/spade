@@ -1356,6 +1356,9 @@ kbd {
 }
 
 .react-flow__panel.view-controls {
+  /* Its sized box keeps the zoom readout's text changes from re-laying out the canvas, where they
+     would delay the hit-testing of a live web page just activated. */
+  contain: size layout style;
   display: flex;
   align-items: center;
   justify-content: space-between;

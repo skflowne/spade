@@ -116,16 +116,21 @@ export function canvasSidebar(page: Page): Locator {
 export type CanvasPoint = { x: number; y: number }
 
 // The first point, scanning from the canvas's top-left, where nothing but empty canvas takes the pointer.
+// A canvas just opened may still be loading, so the scan is retried.
 export async function emptyCanvasSpot(page: Page): Promise<CanvasPoint> {
-  return page.getByTestId('canvas').evaluate((canvas) => {
-    const box = canvas.getBoundingClientRect()
-    for (let y = 40; y < box.height - 40; y += 40) {
-      for (let x = 40; x < box.width - 40; x += 40) {
-        if (document.elementFromPoint(box.left + x, box.top + y)?.classList.contains('react-flow__pane')) return { x, y }
+  const scan = (): Promise<CanvasPoint | null> =>
+    page.getByTestId('canvas').evaluate((canvas) => {
+      const box = canvas.getBoundingClientRect()
+      for (let y = 40; y < box.height - 40; y += 40) {
+        for (let x = 40; x < box.width - 40; x += 40) {
+          if (document.elementFromPoint(box.left + x, box.top + y)?.classList.contains('react-flow__pane')) return { x, y }
+        }
       }
-    }
-    throw new Error('No empty canvas to right-click')
-  })
+      return null
+    })
+  let spot: CanvasPoint | null = null
+  await expect.poll(async () => (spot = await scan()), { message: 'No empty canvas to right-click' }).not.toBeNull()
+  return spot!
 }
 
 // Right-clicks empty canvas at `at` (pixels from the canvas's top-left; by default the first empty spot) and
