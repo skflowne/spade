@@ -835,7 +835,9 @@ test('only the most recently described images are watched', async () => {
       const changes = collectChanges(service)
       for (const name of ['a.png', 'b.png', 'a.png', 'c.png']) await service.describeImage(project, { kind: 'path', path: name })
 
-      for (const name of ['a.png', 'b.png', 'c.png']) await writeFile(join(root, name), png(9, 9))
+      // A same-length rewrite within a millisecond of the first write can leave mtime, size and inode
+      // unchanged (seen on Windows), which no status poll can detect; changing the size makes it observable.
+      for (const name of ['a.png', 'b.png', 'c.png']) await writeFile(join(root, name), bytes([...png(9, 9)], [0]))
       await expect.poll(() => [...changes].sort()).toEqual([join(root, 'a.png'), join(root, 'c.png')])
       await settle()
       expect(changes).toHaveLength(2)
