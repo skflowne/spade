@@ -115,6 +115,10 @@ a { color: inherit; }
 .conv-step__head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; }.conv-step__head i { display: inline-flex; flex: none; width: 12px; font-size: 12px; }.conv-step__head .badge { padding: 2px 6px; }
 .conv-step__label { flex: none; font: 700 var(--cr-conv-text-meta) var(--cr-font-mono); letter-spacing: .08em; text-transform: uppercase; }
 .conv-step__summary { flex: 1; min-width: 0; overflow: hidden; font-family: var(--cr-font-mono); text-overflow: ellipsis; white-space: nowrap; }.conv-step__summary--thinking { font-family: var(--cr-font-sans); font-style: italic; }.conv-step--open .conv-step__summary { color: var(--cr-ink-100); }
+.conv-step__path { flex: 1; min-width: 0; overflow: hidden; color: var(--cr-blue-400); font: var(--cr-conv-text-meta) var(--cr-font-mono); text-decoration: underline dotted; text-overflow: ellipsis; white-space: nowrap; }
+.conv-facts { display: inline-flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: hidden; color: var(--cr-ink-400); font: var(--cr-conv-text-meta) var(--cr-font-mono); white-space: nowrap; }.conv-facts span + span:before { content: "·"; margin-right: 4px; color: var(--cr-ink-400); }.conv-fact--added { color: var(--cr-green-400); }.conv-fact--danger, .conv-fact--removed { color: var(--cr-red-400); }
+.conv-more { margin-top: 4px; color: var(--cr-blue-400); font-size: var(--cr-conv-text-meta); }
+.conv-turn { padding-top: 4px; border-top: 1px dashed var(--cr-ink-700); }.conv-turn .conv-facts { flex-wrap: wrap; white-space: normal; }
 .conv-step__body { padding: 4px 8px 8px 24px; }
 .conv-step__output { margin: 0; padding: 8px 12px; border-radius: var(--cr-radius-control); background: var(--cr-ink-950); color: var(--cr-ink-100); font: var(--cr-conv-text-code)/var(--cr-conv-leading-code) var(--cr-font-mono); white-space: pre-wrap; }
 .component-stage:has(.conv-stage) { position: relative; padding-right: 220px; }
