@@ -13,5 +13,10 @@ export default defineConfig(
     languageOptions: {
       globals: { document: 'readonly', window: 'readonly' }
     }
+  },
+  {
+    files: ['tests/**/*.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: { require: 'readonly' } },
+    rules: { '@typescript-eslint/no-require-imports': 'off' }
   }
 )

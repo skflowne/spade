@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron, expect, test } from '@playwright/test'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 
 test('comparison highlights added and removed documentation blocks', async () => {
   const port = 4174
@@ -28,7 +29,7 @@ test('comparison highlights added and removed documentation blocks', async () =>
   })
   const userData = await mkdtemp(join(tmpdir(), 'spade-docs-compare-'))
   const application = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${userData}`],
+    args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userData}`],
     env: { ...process.env, SPADE_DISABLE_PASEO: '1' }
   })
 
