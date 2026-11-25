@@ -66,7 +66,7 @@
 <ul>
 <li>Electron specs never touch the real profile: each runs with its user data in a fresh temporary directory.</li>
 <li>Electron specs never reach a real Paseo daemon: the app launches with <code>SPADE_DISABLE_PASEO=1</code>, and agent behavior is scripted through the harness.</li>
-<li>Electron specs stay off the primary screen: every launch passes <code>TEST_WINDOW_ARGS</code> (<code>tests/test-windows.ts</code>), which preloads <code>tests/secondary-display.cjs</code> into the main process to move each new window onto a secondary display before it is shown. With one display, windows open where the app places them.</li>
+<li>Electron specs stay out of the way of the person at the machine: every launch passes <code>TEST_WINDOW_ARGS</code> (<code>tests/test-windows.ts</code>), which preloads <code>tests/background-windows.cjs</code> into the main process. Each window opens outside every display, without a taskbar entry, and is shown without taking focus; Chromium's background throttling is switched off so an off-screen window renders and runs timers at full rate.</li>
 <li>Production code has no test-only switches or branches. Tests inject fakes through the same constructor options and service interfaces the composition uses, or replace Electron APIs from the test.</li>
 <li>Live checks spend real agent runs and depend on a running daemon, so they are never part of the gate.</li>
 </ul>
