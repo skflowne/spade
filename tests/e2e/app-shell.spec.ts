@@ -153,7 +153,7 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
     expect(globals.bridge).toEqual({
       app: ['getState', 'onState', 'updateSettings'],
       projects: ['changeRoot', 'open', 'remove', 'rename', 'select'],
-      canvas: ['execute', 'get', 'onChanged'],
+      canvas: ['execute', 'get', 'onChanged', 'setOpenDrawers'],
       agents: [
         'expandChild',
         'getRuntimes',
