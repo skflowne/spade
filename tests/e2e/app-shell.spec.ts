@@ -6,6 +6,7 @@ import { WorkspaceError } from '../../src/main/gateway'
 import { INTERNAL_FAILURE_MESSAGE, toCommandFailure, toFailure } from '../../src/main/ipc/failures'
 import { CanvasCommandError } from '../../src/shared/commands'
 import type { SpadeHostBridge } from '../../src/shared/ipc'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 
 type HostWindow = Window & { spadeHost: SpadeHostBridge }
 
@@ -27,7 +28,7 @@ async function scratchDirectory(name: string): Promise<string> {
 async function launch(userDataDirectory: string): Promise<{ app: ElectronApplication; page: Page }> {
   // The shell's behavior never depends on a Paseo daemon, and tests must not reach a live one.
   const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${userDataDirectory}`],
+    args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userDataDirectory}`],
     env: { ...process.env, SPADE_DISABLE_PASEO: '1' }
   })
   const page = await app.firstWindow()

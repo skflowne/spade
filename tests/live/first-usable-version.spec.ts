@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 import type { AgentRuntime, ConversationItem } from '../../src/shared/agents'
 import type { Canvas, CanvasNode } from '../../src/shared/domain'
 import type { SpadeHostBridge } from '../../src/shared/ipc'
@@ -89,7 +90,7 @@ async function launchLive(userData: string): Promise<Spade> {
   const dropped = new Set(['SPADE_DISABLE_PASEO', 'PASEO_AGENT_ID', 'PASEO_WORKSPACE_ID', 'PASEO_AGENT_CWD'])
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !dropped.has(key)) env[key] = value
-  const app = await electron.launch({ args: [resolve('.'), `--user-data-dir=${userData}`], env })
+  const app = await electron.launch({ args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userData}`], env })
   app.process().stdout?.on('data', (chunk: Buffer) => mainLog.push(chunk.toString()))
   app.process().stderr?.on('data', (chunk: Buffer) => mainLog.push(chunk.toString()))
   const page = await app.firstWindow()

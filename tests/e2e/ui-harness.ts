@@ -4,6 +4,7 @@ import { _electron as electron, expect, type ElectronApplication, type Locator, 
 import type { CanvasCommand, CanvasCommandResponse } from '../../src/shared/commands'
 import type { Canvas, Viewport } from '../../src/shared/domain'
 import type { AppState, SpadeHostBridge } from '../../src/shared/ipc'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 
 // Drives the real renderer UI of an isolated SPADE instance.
 
@@ -17,7 +18,7 @@ export async function scratchDirectory(parent: string, name: string): Promise<st
 
 export async function launch(userDataDirectory: string): Promise<Spade> {
   const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${userDataDirectory}`],
+    args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userDataDirectory}`],
     // UI specs never reach a real Paseo daemon.
     env: { ...process.env, SPADE_DISABLE_PASEO: '1' }
   })
