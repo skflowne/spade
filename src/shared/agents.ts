@@ -10,7 +10,15 @@ export type PaseoConnection = {
 }
 
 export type AgentModeInfo = { id: string; label: string; description?: string }
-export type AgentModelInfo = { id: string; label: string; isDefault?: boolean }
+export type AgentThinkingOptionInfo = { id: string; label: string; isDefault?: boolean }
+export type AgentModelInfo = {
+  id: string
+  label: string
+  isDefault?: boolean
+  // The reasoning levels this model offers; absent when it offers none.
+  thinkingOptions?: AgentThinkingOptionInfo[]
+  defaultThinkingOptionId?: string
+}
 
 // Paseo's provider discovery state; `loading` until the daemon has probed the provider for a cwd.
 export type AgentProviderStatus = 'ready' | 'loading' | 'error' | 'unavailable'
@@ -94,8 +102,11 @@ export type AgentRuntime = {
   // Paseo's durable parent identity; for a provider-native sub-agent, the agent that launched it.
   parentAgentId: string | null
   provider: string
+  // Null: the provider's default model.
   model: string | null
   mode: string | null
+  // The reasoning level in effect, as Paseo reports it; null for the provider's default or none.
+  thinkingOptionId: string | null
   title: string | null
   status: string
   activity: AgentActivity

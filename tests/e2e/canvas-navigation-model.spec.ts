@@ -244,6 +244,7 @@ test.describe('activity presentation', () => {
       provider: 'claude',
       model: null,
       mode: null,
+      thinkingOptionId: null,
       title,
       status: 'idle',
       activity: 'idle',

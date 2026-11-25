@@ -12,6 +12,8 @@ export class NodeConversationState {
   draft = ''
   // Node ids shared with the next prompt.
   context: readonly string[] = []
+  // The height, in CSS pixels, the user dragged the message box to; null while it follows its content.
+  composerHeight: number | null = null
   readonly annotations = new AnnotationStore()
   // The loaded part of the conversation: the newest page plus any older pages the user asked for.
   timeline: TimelineState | null = null

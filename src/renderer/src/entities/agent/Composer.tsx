@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { AGENT_CONTEXT_REFERENCE_LIMIT } from '@shared/agents'
 import type { Canvas, CanvasNode } from '@shared/domain'
 import { indexTree } from '@shared/tree'
@@ -16,6 +16,8 @@ type ComposerProps = {
   // Resolves with the failure message, or null when the prompt was accepted.
   send(text: string, contextNodeIds: string[]): Promise<string | null>
   interrupt(): Promise<void>
+  // Shown under the message box, e.g. the agent's settings.
+  footer?: React.ReactNode
 }
 
 type Relation = 'parent' | 'child' | 'references' | 'selected'
@@ -27,8 +29,13 @@ const RELATION_LABELS: Record<Relation, string> = {
   selected: 'picked'
 }
 
-// The prompt input with explicit context selection (plan §9): the nodes being shared are always shown.
-export function Composer({ nodeId, blocked, running, send, interrupt }: ComposerProps): React.JSX.Element {
+// How far one arrow key press moves the message box's top edge, in CSS pixels.
+const RESIZE_STEP = 24
+
+// The prompt input with explicit context selection (plan §9): the nodes being shared are always shown. The
+// message box grows upward with its text up to a share of the node (agent.css), or keeps the height the user
+// dragged its top edge to.
+export function Composer({ nodeId, blocked, running, send, interrupt, footer }: ComposerProps): React.JSX.Element {
   const { canvas } = useCanvasData()
   // The draft and the shared nodes outlive the composer (conversationState.ts).
   const remembered = conversationState(nodeId)
@@ -42,6 +49,12 @@ export function Composer({ nodeId, blocked, running, send, interrupt }: Composer
     remembered.context = value
     setContextState(value)
   }
+  const [height, setHeightState] = useState(remembered.composerHeight)
+  const setHeight = (value: number | null): void => {
+    remembered.composerHeight = value
+    setHeightState(value)
+  }
+  const input = useRef<HTMLTextAreaElement>(null)
   const [sending, setSending] = useState(false)
   const [interrupting, setInterrupting] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -69,94 +82,173 @@ export function Composer({ nodeId, blocked, running, send, interrupt }: Composer
   }
 
   return (
-    <form
-      className="agent-composer"
-      aria-label="Message the agent"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void submit()
-      }}
-    >
-      {shared.length > 0 ? (
-        <ul className="agent-context" aria-label="Shared with the agent">
-          {shared.map((id) => {
-            const node = byId.get(id)!
-            return (
-              <li key={id} className="agent-context__chip">
-                <span className="agent-context__relation">{RELATION_LABELS[relationOf(connected, id)]}</span>
-                <span className="agent-context__title">{node.title}</span>
-                <button
-                  type="button"
-                  className="agent-context__remove"
-                  aria-label={`Stop sharing ${node.title}`}
-                  title="Stop sharing"
-                  onClick={() => setContext(context.filter((candidate) => candidate !== id))}
-                >
-                  <icons.remove />
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      ) : null}
-      <label htmlFor={inputId} className="agent-composer__label">
-        Message
-      </label>
-      <textarea
-        id={inputId}
-        className="cr-input agent-composer__input"
-        rows={2}
-        value={text}
-        disabled={blocked !== null}
-        aria-describedby={blocked ? hintId : undefined}
-        placeholder={blocked ? '' : 'Message the agent. Enter sends, Shift+Enter adds a line.'}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            void submit()
-          }
+    <div className="agent-composer">
+      <ResizeGrip input={input} onResize={setHeight} />
+      <form
+        className="agent-composer__form"
+        aria-label="Message the agent"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
         }}
-      />
-      <div className="agent-composer__actions">
-        <ContextPicker
-          nodeId={nodeId}
-          connected={connected}
-          selected={shared}
-          disabled={blocked !== null}
-          onChange={setContext}
-        />
-        {blocked ? (
-          <span id={hintId} className="agent-composer__hint">
-            {blocked}
-          </span>
-        ) : (
-          <span className="agent-composer__hint">{sending ? 'Sending…' : ''}</span>
-        )}
-        {running ? (
-          <button
-            type="button"
-            className="cr-button"
-            disabled={blocked !== null || interrupting}
-            onClick={() => {
-              setInterrupting(true)
-              void interrupt().finally(() => setInterrupting(false))
-            }}
-          >
-            Interrupt
-          </button>
+      >
+        {shared.length > 0 ? (
+          <ul className="agent-context" aria-label="Shared with the agent">
+            {shared.map((id) => {
+              const node = byId.get(id)!
+              return (
+                <li key={id} className="agent-context__chip">
+                  <span className="agent-context__relation">{RELATION_LABELS[relationOf(connected, id)]}</span>
+                  <span className="agent-context__title">{node.title}</span>
+                  <button
+                    type="button"
+                    className="agent-context__remove"
+                    aria-label={`Stop sharing ${node.title}`}
+                    title="Stop sharing"
+                    onClick={() => setContext(context.filter((candidate) => candidate !== id))}
+                  >
+                    <icons.remove />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         ) : null}
-        <button type="submit" className="cr-button cr-button--primary" disabled={!canSend}>
-          Send
-        </button>
-      </div>
-      {failure ? (
-        <p className="agent-composer__failure" role="alert">
-          Could not send: {failure}
-        </p>
-      ) : null}
-    </form>
+        <label htmlFor={inputId} className="agent-composer__label">
+          Message
+        </label>
+        <textarea
+          ref={input}
+          id={inputId}
+          className="cr-input agent-composer__input"
+          style={height === null ? undefined : { height }}
+          value={text}
+          disabled={blocked !== null}
+          aria-describedby={blocked ? hintId : undefined}
+          placeholder={blocked ? '' : 'Message the agent. Enter sends, Shift+Enter adds a line.'}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void submit()
+            }
+          }}
+        />
+        <div className="agent-composer__actions">
+          <ContextPicker
+            nodeId={nodeId}
+            connected={connected}
+            selected={shared}
+            disabled={blocked !== null}
+            onChange={setContext}
+          />
+          {blocked ? (
+            <span id={hintId} className="agent-composer__hint">
+              {blocked}
+            </span>
+          ) : (
+            <span className="agent-composer__hint">{sending ? 'Sending…' : ''}</span>
+          )}
+          {running ? (
+            <button
+              type="button"
+              className="cr-button"
+              disabled={blocked !== null || interrupting}
+              onClick={() => {
+                setInterrupting(true)
+                void interrupt().finally(() => setInterrupting(false))
+              }}
+            >
+              Interrupt
+            </button>
+          ) : null}
+          <button type="submit" className="cr-button cr-button--primary" disabled={!canSend}>
+            Send
+          </button>
+        </div>
+        {failure ? (
+          <p className="agent-composer__failure" role="alert">
+            Could not send: {failure}
+          </p>
+        ) : null}
+      </form>
+      {footer}
+    </div>
   )
+}
+
+// The message box's top edge. Dragging it, or the arrow keys, set the box's height within its CSS bounds;
+// a double click lets it follow its text again.
+function ResizeGrip({ input, onResize }: { input: RefObject<HTMLTextAreaElement | null>; onResize(height: number | null): void }): React.JSX.Element {
+  const drag = useRef<{ y: number; height: number; scale: number } | null>(null)
+  const [share, setShare] = useState(0)
+
+  useEffect(() => {
+    const element = input.current
+    if (!element) return
+    const observer = new ResizeObserver(() => setShare(Math.round((element.offsetHeight / bounds(element).max) * 100)))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [input])
+
+  const resize = (height: number): void => {
+    const element = input.current
+    if (!element) return
+    const { min, max } = bounds(element)
+    onResize(Math.round(Math.min(max, Math.max(min, height))))
+  }
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize the message box"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={share}
+      title="Drag to resize the message box. Double-click to fit its text."
+      tabIndex={0}
+      className="agent-composer__grip"
+      onPointerDown={(event) => {
+        const element = input.current
+        if (event.button !== 0 || !element) return
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        // The canvas zoom scales the node; pointer movement is in screen pixels.
+        const scale = element.getBoundingClientRect().height / element.offsetHeight || 1
+        drag.current = { y: event.clientY, height: element.offsetHeight, scale }
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current
+        if (start) resize(start.height + (start.y - event.clientY) / start.scale)
+      }}
+      onPointerUp={() => {
+        drag.current = null
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+      }}
+      onDoubleClick={() => onResize(null)}
+      onKeyDown={(event) => {
+        const element = input.current
+        if (!element) return
+        const step = event.key === 'ArrowUp' ? RESIZE_STEP : event.key === 'ArrowDown' ? -RESIZE_STEP : null
+        if (step !== null) resize(element.offsetHeight + step)
+        else if (event.key === 'Home') resize(0)
+        else if (event.key === 'End') resize(Number.MAX_SAFE_INTEGER)
+        else return
+        event.preventDefault()
+      }}
+    />
+  )
+}
+
+// The message box's CSS height bounds, in CSS pixels.
+function bounds(element: HTMLElement): { min: number; max: number } {
+  const style = getComputedStyle(element)
+  const min = Number.parseFloat(style.minHeight)
+  const max = Number.parseFloat(style.maxHeight)
+  return { min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) && max > 0 ? max : element.offsetHeight }
 }
 
 type Connected = Array<{ node: CanvasNode; relation: Relation }>

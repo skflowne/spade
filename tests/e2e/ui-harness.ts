@@ -2,8 +2,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import type { CanvasCommand, CanvasCommandResponse } from '../../src/shared/commands'
-import type { Canvas, Viewport } from '../../src/shared/domain'
-import type { AppState, SpadeHostBridge } from '../../src/shared/ipc'
+import type { AppSettings, Canvas, Viewport } from '../../src/shared/domain'
+import type { AppState, Result, SpadeHostBridge } from '../../src/shared/ipc'
 import { TEST_WINDOW_ARGS } from '../test-windows'
 
 // Drives the real renderer UI of an isolated SPADE instance.
@@ -51,6 +51,10 @@ export function projectButton(page: Page, name: string): Locator {
 
 export async function appState(page: Page): Promise<AppState> {
   return page.evaluate(() => (window as unknown as HostWindow).spadeHost.app.getState())
+}
+
+export async function updateSettings(page: Page, patch: Partial<AppSettings>): Promise<Result> {
+  return page.evaluate((value) => (window as unknown as HostWindow).spadeHost.app.updateSettings(value), patch)
 }
 
 export async function selectedProjectId(page: Page): Promise<string> {

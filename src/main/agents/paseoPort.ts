@@ -20,6 +20,8 @@ export type PaseoPort = Pick<
   | 'sendPrompt'
   | 'interrupt'
   | 'setAgentMode'
+  | 'setAgentModel'
+  | 'setAgentThinkingOption'
   | 'respondToPermission'
   | 'agentTimeline'
   | 'listProviderSubagents'

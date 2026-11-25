@@ -167,7 +167,9 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
         'refreshConnection',
         'respondToAgentPermission',
         'respondToPermission',
-        'setMode'
+        'setMode',
+        'setModel',
+        'setThinking'
       ],
       files: [
         'copyText',

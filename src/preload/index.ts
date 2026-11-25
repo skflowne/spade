@@ -63,6 +63,8 @@ const bridge: SpadeHostBridge = {
     respondToAgentPermission: (agentId, requestId, behavior) =>
       request('agents.respondToAgentPermission', agentId, requestId, behavior),
     setMode: (agentId, modeId) => request('agents.setMode', agentId, modeId),
+    setModel: (agentId, modelId) => request('agents.setModel', agentId, modelId),
+    setThinking: (agentId, thinkingOptionId) => request('agents.setThinking', agentId, thinkingOptionId),
     expandChild: (ownerNodeId, agentId) => request('agents.expandChild', ownerNodeId, agentId),
     refreshConnection: () => request('agents.refreshConnection')
   },

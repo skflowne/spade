@@ -41,6 +41,8 @@ type DriverMethod =
   | 'sendAgentMessage'
   | 'cancelAgent'
   | 'setAgentMode'
+  | 'setAgentModel'
+  | 'setAgentThinkingOption'
   | 'archiveAgent'
   | 'respondToPermission'
   | 'fetchAgentTimeline'
@@ -355,6 +357,16 @@ export class PaseoAdapter {
   // Mode ids are the provider's own, as `listProviders` reports them.
   async setAgentMode(agentId: string, modeId: string): Promise<void> {
     await this.requireDriver().setAgentMode(agentId, modeId)
+  }
+
+  // Model and thinking ids are the provider's, as `listProviders` reports them. Paseo reports the result
+  // through the agent's next update.
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    await this.requireDriver().setAgentModel(agentId, modelId)
+  }
+
+  async setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void> {
+    await this.requireDriver().setAgentThinkingOption(agentId, thinkingOptionId)
   }
 
   // Returns Paseo's archival timestamp.

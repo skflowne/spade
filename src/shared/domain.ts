@@ -1,4 +1,4 @@
-export const DOMAIN_RECORD_VERSION = 3 as const
+export const DOMAIN_RECORD_VERSION = 4 as const
 
 export type DomainRecordVersion = typeof DOMAIN_RECORD_VERSION
 

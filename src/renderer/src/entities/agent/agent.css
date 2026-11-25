@@ -13,48 +13,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-}
-
-.agent-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--cr-space-4);
-  min-height: 32px;
-  padding: var(--cr-space-2) var(--cr-space-4) var(--cr-space-2) var(--cr-space-6);
-  border-bottom: var(--cr-border);
-}
-
-.agent-toolbar__identity {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-toolbar__button {
-  min-height: 24px;
-  padding: 0 var(--cr-space-4);
-  border: 1px solid transparent;
-  border-radius: var(--cr-radius-compact);
-  background: transparent;
-  color: var(--muted);
-  font: 650 var(--cr-text-xs) var(--font);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.agent-toolbar__button:hover,
-.agent-toolbar__button[aria-expanded='true'] {
-  border-color: var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-.agent-toolbar__button--set {
-  color: var(--accent);
+  /* The composer's height bounds are shares of the body (cqh units). */
+  container-type: size;
 }
 
 .agent-banner {
@@ -632,8 +592,8 @@
   border-radius: var(--cr-radius-control);
 }
 
-/* Mode: a compact select in the toolbar and in child rows. */
-.agent-mode {
+/* An agent setting (model, thinking, mode): a compact select under the composer and in child rows. */
+.agent-select {
   flex: none;
   width: auto;
   max-width: 160px;
@@ -642,8 +602,11 @@
   font-size: var(--cr-text-xs);
 }
 
-.agent-mode--text {
+.agent-select--text {
+  overflow: hidden;
   color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --- Permissions --- */
@@ -726,12 +689,47 @@
 /* --- Composer --- */
 
 .agent-composer {
+  position: relative;
   display: grid;
   flex: none;
   gap: var(--cr-space-3);
-  padding: var(--cr-space-4) var(--cr-space-6) var(--cr-space-5);
+  padding: var(--cr-space-4) var(--cr-space-6) var(--cr-space-3);
   border-top: var(--cr-border);
   background: var(--panel-2);
+}
+
+.agent-composer__form {
+  display: grid;
+  gap: var(--cr-space-3);
+}
+
+/* The composer's top edge, dragged to resize the message box. */
+.agent-composer__grip {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 7px;
+  outline: none;
+  cursor: ns-resize;
+}
+
+.agent-composer__grip::after {
+  position: absolute;
+  top: 3px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  content: '';
+  transition: background var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-composer__grip:hover::after,
+.agent-composer__grip:focus-visible::after {
+  height: 2px;
+  background: var(--accent);
 }
 
 .agent-composer__label {
@@ -743,9 +741,13 @@
   white-space: nowrap;
 }
 
+/* Grows upward with its text, from about two lines up to a large share of the node; a height the user
+   dragged to stays within the same bounds. */
 .agent-composer .agent-composer__input {
-  max-height: 160px;
+  min-height: calc(2lh + 2 * var(--cr-space-3) + 2px);
+  max-height: 60cqh;
   resize: none;
+  field-sizing: content;
 }
 
 .agent-composer__actions {
@@ -753,6 +755,21 @@
   align-items: center;
   gap: var(--cr-space-4);
   min-width: 0;
+}
+
+/* Provider, model, thinking, and mode, under the message box. */
+.agent-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-3);
+  min-width: 0;
+}
+
+.agent-settings__provider {
+  flex: none;
+  color: var(--muted);
+  font: 650 var(--cr-text-xs) var(--font);
 }
 
 .agent-composer__hint {
@@ -907,7 +924,6 @@
   object-fit: contain;
 }
 
-.agent-expansion__title,
 .agent-context-picker__title {
   padding: 0 var(--cr-space-2);
   color: var(--muted);
@@ -916,13 +932,6 @@
   text-transform: uppercase;
 }
 
-.agent-expansion__custom {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: var(--cr-text-xs);
-}
-
-.agent-expansion__footer,
 .agent-context-picker__footer {
   display: flex;
   align-items: center;
@@ -932,7 +941,6 @@
   border-top: var(--cr-border);
 }
 
-.agent-expansion__hint,
 .agent-context-picker__hint,
 .agent-context-picker__empty {
   color: var(--muted);
@@ -990,7 +998,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-toolbar__button,
+  .agent-composer__grip::after,
   .agent-pane__toggle {
     transition: none;
   }

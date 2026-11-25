@@ -1,3 +1,5 @@
+import { AGENT_ENTITY } from '../../shared/builtinEntities'
+
 // Upgrades a persisted document by exactly one format version. The runner stamps the new
 // `version` on the result; the migration rewrites everything else, nested records included.
 export type DocumentMigration = {
@@ -14,7 +16,9 @@ export type DocumentMigrations = {
 // restamps the nested records it rewrites.
 export const APP_INDEX_MIGRATIONS: readonly DocumentMigration[] = [
   // Format 3 changed only canvases; the index's records only take the new version.
-  { fromVersion: 2, migrate: (document) => ({ ...document, projects: restamp(document.projects, 3) }) }
+  { fromVersion: 2, migrate: (document) => ({ ...document, projects: restamp(document.projects, 3) }) },
+  // Format 4 also changed only canvases.
+  { fromVersion: 3, migrate: (document) => ({ ...document, projects: restamp(document.projects, 4) }) }
 ]
 
 export const CANVAS_MIGRATIONS: readonly DocumentMigration[] = [
@@ -32,14 +36,38 @@ export const CANVAS_MIGRATIONS: readonly DocumentMigration[] = [
       delete migrated.dismissedResources
       return migrated
     }
+  },
+  {
+    // Format 4: pane expansion is a global setting only; agent nodes drop their per-conversation override.
+    fromVersion: 3,
+    migrate: (document) => ({
+      ...document,
+      nodes: restamp(withoutExpansionOverride(document.nodes), 4),
+      edges: restamp(document.edges, 4),
+      workspaces: restamp(document.workspaces, 4)
+    })
   }
 ]
+
+function withoutExpansionOverride(nodes: unknown): unknown {
+  if (!Array.isArray(nodes)) return nodes
+  return nodes.map((node: unknown) => {
+    if (!isRecord(node) || node.entityType !== AGENT_ENTITY || !isRecord(node.config) || !('expansion' in node.config)) return node
+    const config = { ...node.config }
+    delete config.expansion
+    return { ...node, config }
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 // Leaves a value that is not a list of records for validation to reject.
 function restamp(records: unknown, version: number): unknown {
   if (!Array.isArray(records)) return records
   return records.map((record: unknown) =>
-    typeof record === 'object' && record !== null && !Array.isArray(record) ? { ...record, version } : record
+    isRecord(record) ? { ...record, version } : record
   )
 }
 
