@@ -303,6 +303,28 @@ test('path inspection reports missing, unreadable, and malformed paths as missin
   })
 })
 
+test('on Windows, one image is inspected, described, and served in any letter case, past MAX_PATH, and in its \\\\?\\ form', async () => {
+  test.skip(process.platform !== 'win32', 'case-insensitive NTFS names, the 260-character limit, and \\\\?\\ paths are Windows behaviors')
+  await withFixture(async ({ root, project, host, service }) => {
+    await service.start()
+    const directory = join(root, ...Array.from({ length: 8 }, (_, index) => `directory-${index}-${'x'.repeat(30)}`))
+    await mkdir(directory, { recursive: true })
+    const path = join(directory, 'Shot.png')
+    expect(path.length).toBeGreaterThan(260)
+    await writeFile(path, png(3, 4))
+
+    const revisions = new Set<string>()
+    for (const spelling of [path, path.toUpperCase(), `\\\\?\\${path}`]) {
+      expect(await service.inspectPath(project, spelling), spelling).toMatchObject({ kind: 'file', isImage: true })
+      const info = await service.describeImage(project, { kind: 'path', path: spelling })
+      expect(info, spelling).toMatchObject({ width: 3, height: 4 })
+      expect((await host.imageHandler!(new Request(info.url))).status, spelling).toBe(200)
+      revisions.add(info.revision)
+    }
+    expect(revisions.size).toBe(1)
+  })
+})
+
 // ---------- Network paths ----------
 
 // Records every filesystem call the service makes, then performs it for real.
