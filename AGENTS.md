@@ -22,13 +22,13 @@ SPADE is the Spatial Agent Development Environment. [`docs/plan.html`](./docs/pl
 
 ## Verification
 
-Run and report:
+While making a change, run only the tests that cover it, and report them:
 
 ```bash
 npm run typecheck
 npm run lint
-npm test
+npx playwright test <specs covering the change>   # after `npm run build` when they launch Electron
 git diff --check
 ```
 
-On headless Linux, use `xvfb-run -a npm test`.
+Do not run the full suite per change. `npm test` runs once at integration, on the branch that collects changes before it merges to `main`. On headless Linux, use `xvfb-run -a npm test`.

@@ -83,7 +83,7 @@
 <li>Write or extend the test first.</li>
 <li>Confirm it fails against unchanged production code for the expected reason.</li>
 <li>Implement the complete behavior.</li>
-<li>Run focused tests, then the full gate in <code>AGENTS.md</code>.</li>
+<li>Run the focused tests that cover the change (<code>AGENTS.md</code>). The full suite runs once at integration, not per change.</li>
 </ol>
 <p>User-visible bug fixes require regression coverage. A skipped test is not a pass.</p>
 <h2 id="test-integrity">Test integrity</h2>
