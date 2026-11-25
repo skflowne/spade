@@ -70,6 +70,70 @@
 <li>Production code has no test-only switches or branches. Tests inject fakes through the same constructor options and service interfaces the composition uses, or replace Electron APIs from the test.</li>
 <li>Live checks spend real agent runs and depend on a running daemon, so they are never part of the gate.</li>
 </ul>
+<h2 id="ci-and-platforms">CI and platforms</h2>
+<p>CI (<code>.github/workflows/ci.yml</code>) is where the full gate runs at integration. On every pull request and every push to <code>main</code> it runs the whole gate from <code>AGENTS.md</code> on <code>ubuntu-latest</code> and on <code>windows-latest</code>:</p>
+<ul>
+<li><code>git diff --check &lt;base&gt;...HEAD</code>, against the pull request's base branch, or the previous <code>main</code> for a push. A plain <code>git diff --check</code> checks nothing in a fresh checkout.</li>
+<li><code>npm run typecheck</code>, <code>npm run lint</code>, and <code>npm test</code>, under <code>xvfb-run -a</code> on Linux. It never runs <code>npm run test:live</code>.</li>
+</ul>
+<p>The jobs use Node 24 and the npm version from <code>packageManager</code>. Electron's binary is fetched in its own step (<code>npx --no install-electron</code>), from a cached download directory, so a failed download fails that step rather than the first spec. <code>artifacts/test-results</code> is uploaded when a job fails. Electron specs use the same background windows as a local run (<a href="#isolation">Isolation</a>). <code>.gitattributes</code> checks text files out with LF line endings on every platform, so text comparisons (the bundled skill, launcher scripts, documentation) hold in a Windows clone too.</p>
+<p>The same specs run on both platforms. Nothing is restated in a Windows-only copy. A test that depends on the platform is listed here, with what the real platform adds:</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Gate</th>
+<th>What the real platform adds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>control-server</code>: every launcher of the platform runs the CLI script with the app executable in Node mode, paths and text intact</td>
+<td>None; the shells differ by platform (<code>tests/launchers.ts</code>)</td>
+<td>Each shell runs the launcher exactly as the agent instructions say, with the real Electron executable in Node mode. On Linux that is <code>sh</code>. On Windows it is Git Bash (by its install path, since a bare <code>bash</code> may be WSL's), Windows PowerShell 5.1 and PowerShell 7 (when installed; the runner has it), both under the <code>Restricted</code> policy at <code>Process</code> scope, and cmd.exe. The paths contain <code>'</code>, <code>&amp;</code>, <code>^</code>, <code>%</code>, <code>$HOME</code>, backquotes, and spaces, and text with <code>%PATH%</code>, quotes, and non-ASCII letters is piped through <code>-</code>.</td>
+</tr>
+<tr>
+<td><code>agent-cli</code>: the built CLI runs under plain node and through every launcher of the platform</td>
+<td>None; same shells</td>
+<td>The bundled CLI reaches the control server through each real shell, and a piped free-text title arrives intact.</td>
+</tr>
+<tr>
+<td><code>control-server</code>: the discovery file and the stores' documents replace a file a reader holds open</td>
+<td>None</td>
+<td>On Windows, an open file cannot be replaced until it is closed (<code>EPERM</code>), so the shared rename retry is exercised. On Linux the replace succeeds at once.</td>
+</tr>
+<tr>
+<td><code>file-service</code>: on Windows, one image is inspected, described, and served in any letter case, past MAX_PATH, and in its <code>\\?\</code> form</td>
+<td><code>win32</code> only</td>
+<td>Case-insensitive NTFS names, paths over 260 characters, and the <code>\\?\</code> prefix exist only on Windows.</td>
+</tr>
+<tr>
+<td><code>file-service</code>: the network-path tests</td>
+<td>None</td>
+<td>On Windows, <code>\\host\share\…</code> is a real share that cannot be reached; on Linux it is a relative file name. Both read as missing.</td>
+</tr>
+<tr>
+<td><code>control-server</code>: writes the discovery file privately inside the data directory</td>
+<td>The <code>0600</code> mode check runs off Windows only</td>
+<td>Windows ignores file modes; the file relies on the data directory's ACL (<a href="foundation.html">foundation</a>), which a test in a temporary directory could not show.</td>
+</tr>
+<tr>
+<td><code>startup</code>: opens without a menu bar</td>
+<td>Skipped on macOS</td>
+<td>macOS keeps its application menu in the system menu bar.</td>
+</tr>
+</tbody>
+</table>
+<p>No P3 prototype spec is excluded on Windows; they all pass there.</p>
+<h3 id="manual-windows-checklist">Manual Windows checklist</h3>
+<p>Automated specs replace the shell calls, so whether Explorer actually opens needs a person. Before a release, on Windows:</p>
+<ol>
+<li>Reveal a file from a conversation path chip: Explorer opens its folder with the file selected, and the file is not launched, including an <code>.exe</code> or <code>.bat</code>.</li>
+<li>Reveal a directory: Explorer opens it.</li>
+<li>Reveal an image node's file: Explorer selects it.</li>
+<li>A <code>\\host\share\…</code> path in a conversation shows as <em>Network path — not checked</em>, and SPADE does not contact the share, until <code>Check this path</code> or <code>Reveal</code> is clicked.</li>
+</ol>
+<p>Not covered: packaged builds (there is none yet) and mapped network drives.</p>
 <h2 id="live-checks">Live checks</h2>
 <p><code>npm run test:live</code> builds the app and runs <code>tests/live/first-usable-version.spec.ts</code> through <code>playwright.live.config.ts</code>: one real Claude agent drives B1 to B5 through the real UI against the local Paseo daemon, in scratch directories, and is archived afterwards with the <code>paseo</code> CLI. Screenshots and the main-process log go to <code>artifacts/live</code>. On headless Linux, use <code>xvfb-run -a npm run test:live</code>. Options:</p>
 <ul>
@@ -83,7 +147,7 @@
 <li>Write or extend the test first.</li>
 <li>Confirm it fails against unchanged production code for the expected reason.</li>
 <li>Implement the complete behavior.</li>
-<li>Run the focused tests that cover the change (<code>AGENTS.md</code>). The full suite runs once at integration, not per change.</li>
+<li>Run the focused tests that cover the change (<code>AGENTS.md</code>). The full suite runs once at integration, in <a href="#ci-and-platforms">CI</a>, not per change.</li>
 </ol>
 <p>User-visible bug fixes require regression coverage. A skipped test is not a pass.</p>
 <h2 id="test-integrity">Test integrity</h2>

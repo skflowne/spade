@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            test: xvfb-run -a npm test
+          - os: windows-latest
+            test: npm test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, so the whitespace check can compare against the base.
+          fetch-depth: 0
+
+      # A plain `git diff --check` compares the working tree to the index, which a fresh checkout leaves
+      # identical, so it would check nothing.
+      - name: Check whitespace in the change
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            base="origin/$BASE_REF"
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base="HEAD~1"
+          fi
+          git diff --check "$base...HEAD"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Use the npm version from packageManager
+        shell: bash
+        run: npm install --global "npm@$(node -p "require('./package.json').packageManager.replace(/^npm@/, '')")"
+
+      - name: Locate the Electron download cache
+        shell: bash
+        run: echo "electron_config_cache=$RUNNER_TEMP/electron-cache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.electron_config_cache }}
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
+
+      - run: npm ci
+
+      # Electron downloads its binary on first use; fetching it here makes a download failure fail this step
+      # rather than the first spec that launches the app.
+      - name: Fetch the Electron binary
+        run: npx --no install-electron
+
+      - run: npm run typecheck
+      - run: npm run lint
+      # Never `npm run test:live`: it spends real agent runs against a Paseo daemon.
+      - run: ${{ matrix.test }}
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: artifacts/test-results
+          if-no-files-found: ignore
