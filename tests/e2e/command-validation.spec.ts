@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { parseCanvasCommand } from '../../src/shared/commandValidation'
 import { CanvasCommandError, type CanvasCommand } from '../../src/shared/commands'
+import { PROMPT_IMAGE_BYTE_LIMIT, PROMPT_IMAGE_COUNT_LIMIT } from '../../src/shared/agents'
+import { InvalidArgumentError, promptInput } from '../../src/main/ipc/arguments'
 
 function rejects(value: unknown, field: string) {
   let thrown: unknown
@@ -137,4 +139,52 @@ test('rejects non-finite numbers and non-positive sizes', () => {
   rejects({ type: 'resizeNode', nodeId: 'a', size: { width: 10, height: -1 } }, 'size.height')
   rejects({ type: 'startTree', node: { entityType: 'n', config: {}, size: { width: 1, height: Infinity } } }, 'node.size.height')
   rejects({ type: 'setViewport', viewport: { x: 0, y: 0, zoom: 0 } }, 'viewport.zoom')
+})
+
+test.describe('prompt input from the renderer', () => {
+  const pngData = (bytes: number): string => {
+    const data = Buffer.alloc(bytes)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(data)
+    return data.toString('base64')
+  }
+  const invalid = (input: unknown, message: RegExp): void => {
+    let thrown: unknown
+    try {
+      promptInput(input)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown, JSON.stringify(input).slice(0, 200)).toBeInstanceOf(InvalidArgumentError)
+    expect((thrown as Error).message).toMatch(message)
+  }
+
+  test('images go through with their type, and make text optional', () => {
+    const image = { data: pngData(64), mimeType: 'image/png' }
+    expect(promptInput({ text: 'See this', images: [image] })).toEqual({ text: 'See this', images: [image] })
+    expect(promptInput({ text: '', images: [image] })).toEqual({ text: '', images: [image] })
+    expect(promptInput({ text: 'Plain', images: [] })).toEqual({ text: 'Plain' })
+    invalid({ text: ' ', images: [] }, /must not be empty/)
+  })
+
+  test('an image at the byte limit passes; one byte more is refused with both sizes', () => {
+    expect(promptInput({ text: '', images: [{ data: pngData(PROMPT_IMAGE_BYTE_LIMIT), mimeType: 'image/png' }] }).images).toHaveLength(1)
+    invalid({ text: '', images: [{ data: pngData(PROMPT_IMAGE_BYTE_LIMIT + 1), mimeType: 'image/png' }] }, /^Image 1 is 3\.75 MB; an image can be at most 3\.75 MB\.$/)
+    invalid({ text: '', images: [{ data: pngData(5 * 1024 * 1024), mimeType: 'image/png' }] }, /^Image 1 is 5 MB; /)
+  })
+
+  test('the count, the type, the encoding, and the content are checked', () => {
+    const image = { data: pngData(64), mimeType: 'image/png' }
+    expect(promptInput({ text: '', images: Array(PROMPT_IMAGE_COUNT_LIMIT).fill(image) }).images).toHaveLength(PROMPT_IMAGE_COUNT_LIMIT)
+    invalid({ text: '', images: Array(PROMPT_IMAGE_COUNT_LIMIT + 1).fill(image) }, /at most 10 images/)
+    invalid({ text: '', images: image }, /must be an array/)
+    invalid({ text: '', images: [{ ...image, mimeType: 'image/svg+xml' }] }, /mimeType must be one of/)
+    invalid({ text: '', images: [{ ...image, mimeType: 'text/html' }] }, /mimeType must be one of/)
+    invalid({ text: '', images: [{ ...image, name: 'x.png' }] }, /not a known field/)
+    invalid({ text: '', images: [{ ...image, data: 42 }] }, /must be base64/)
+    invalid({ text: '', images: [{ ...image, data: `${image.data.slice(0, -4)}!!!!` }] }, /must be base64/)
+    invalid({ text: '', images: [{ ...image, data: image.data.slice(1) }] }, /must be base64/)
+    // PNG bytes labelled as JPEG, and bytes that are no image at all.
+    invalid({ text: '', images: [{ ...image, mimeType: 'image/jpeg' }] }, /does not hold image\/jpeg data/)
+    invalid({ text: '', images: [{ data: Buffer.alloc(64).toString('base64'), mimeType: 'image/png' }] }, /does not hold image\/png data/)
+  })
 })

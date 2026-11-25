@@ -142,6 +142,8 @@ export type ConversationItem = ConversationItemBase &
         images: ConversationImage[]
         // The agent that sent this input (a parent's prompt, a child's finish notice); null for the user.
         sender: { agentId: string; title: string | null } | null
+        // The id the message was sent with (Paseo's client message id); null when Paseo reports none.
+        messageId: string | null
       }
     | { kind: 'assistant-message'; text: string; images: ConversationImage[] }
     | { kind: 'thinking'; text: string }
@@ -211,3 +213,27 @@ export type AgentContextReference = {
 
 export const AGENT_CONTEXT_EXCERPT_LIMIT = 1_200
 export const AGENT_CONTEXT_REFERENCE_LIMIT = 12
+
+// An image sent with a prompt, as Paseo's `send_agent_message` takes it: base64 data without a data: prefix.
+export type PromptImage = { data: string; mimeType: string }
+
+export type PromptInput = { text: string; contextNodeIds?: string[]; images?: PromptImage[] }
+
+// The formats every provider Paseo drives accepts (Claude takes exactly these four).
+export const PROMPT_IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+// Claude on Amazon Bedrock and Google-managed Vertex refuses an image over 5 MB base64-encoded (the Claude API
+// allows 10 MB); 3.75 MiB of image bytes is exactly 5 MiB of base64.
+export const PROMPT_IMAGE_BYTE_LIMIT = 3.75 * 1024 * 1024
+// Claude applies a stricter per-image size to requests with more than 20 images, and the whole message must fit
+// one Paseo WebSocket message (100 MiB); 10 images at the byte limit is 50 MiB of base64.
+export const PROMPT_IMAGE_COUNT_LIMIT = 10
+
+// Bytes encoded by a base64 string, which must be well-formed.
+export function base64ByteLength(data: string): number {
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  return (data.length / 4) * 3 - padding
+}
+
+export function formatImageBytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, '')} MB`
+}
