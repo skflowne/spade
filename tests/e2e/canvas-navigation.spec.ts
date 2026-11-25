@@ -327,6 +327,10 @@ test('nodes arriving on a canvas opened empty never move the view: it stays wher
     await seed(page, 'Later', { seed: { position: { x: -2400, y: -1600 } } })
     await settled('Later')
     expect(await renderedViewport(page)).toEqual(focused)
+  } finally {
+    await spade.app.close()
+  }
+})
 
 test('readable focus resizes a node to fill the free canvas area at 100%, and restore returns its exact rect', async () => {
   const spade = await launchWithProject()
