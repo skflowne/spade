@@ -7,6 +7,7 @@ import { decodeImageDataUrl, presentArtifact } from '../../src/renderer/src/enti
 import { paneKindOf } from '../../src/renderer/src/entities/agent/expansion'
 import { splitMessage } from '../../src/renderer/src/entities/agent/messageSegments'
 import { conversationRows } from '../../src/renderer/src/entities/agent/conversationRows'
+import { formatBytes, toolCallFacts, turnFacts } from '../../src/renderer/src/entities/agent/costFacts'
 import { NEGATIVE_RECHECK_MS, PathChecks, type PathCheck } from '../../src/renderer/src/entities/agent/pathChecks'
 import { agentStatusOf, lastAssistantExcerpt } from '../../src/renderer/src/entities/agent/status'
 import { AnnotationStore } from '../../src/renderer/src/entities/agent/annotations'
@@ -25,7 +26,7 @@ import { childAttention, collapsedDescendants, runTransitions } from '../../src/
 import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
 import { autoCompactThreshold, contextUsage, ringTone, usageDetails } from '../../src/renderer/src/entities/agent/contextUsage'
-import { formatCost, formatCostExact, formatShare, formatTokens, formatTokensExact } from '../../src/shared/usageFormat'
+import { formatCost, formatCostExact, formatDuration, formatShare, formatTokens, formatTokensExact } from '../../src/shared/usageFormat'
 
 const at = '2026-01-01T00:00:00.000Z'
 
@@ -814,6 +815,120 @@ test.describe('conversation layers', () => {
     const after = conversationRows([user('u1'), tool('r1', 'read'), tool('s1', 'shell')])
     expect(before[1]).toMatchObject({ kind: 'steps', id: 'r1' })
     expect(after[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+  })
+})
+
+test.describe('turn footers', () => {
+  const inTurn = (turnId: string, item: ConversationItem): ConversationItem => ({ ...item, turnId })
+  const sized = (id: string, approxTokens: number): ConversationItem => ({
+    ...(tool(id, 'shell') as Extract<ConversationItem, { kind: 'tool-call' }>),
+    size: { lines: 10, approxTokens }
+  })
+  const recorded: AgentTurn = { turnId: 'T1', usage: { inputTokens: 1_204, outputTokens: 3_517, totalCostUsd: 0.42 }, durationMs: 72_000 }
+  const turnRows = (items: ConversationItem[], context: Parameters<typeof conversationRows>[1]) =>
+    conversationRows(items, context).flatMap((row) => (row.kind === 'turn' ? [row] : []))
+
+  test('a finished turn ends with its usage and the sums of its tool calls, after its last item', () => {
+    const items = [
+      inTurn('T1', message('u1', 'Go')),
+      inTurn('T1', sized('s1', 1_000)),
+      inTurn('T1', sized('s2', 250)),
+      inTurn('T1', message('a1', 'Done')),
+      inTurn('T2', message('u2', 'Again'))
+    ]
+    const rows = conversationRows(items, { turns: { T1: recorded }, running: true, hasOlder: false })
+    expect(rows.map((row) => (row.kind === 'turn' ? `turn:${row.turn.turnId}` : row.kind === 'item' ? row.item.id : row.id))).toEqual([
+      'u1',
+      's1',
+      'a1',
+      'turn:T1',
+      'u2'
+    ])
+    expect(rows[3]).toEqual({
+      kind: 'turn',
+      id: 'turn:T1',
+      turn: { turnId: 'T1', record: recorded, toolCalls: 2, toolOutputTokens: 1_250, partial: false }
+    })
+  })
+
+  test('a turn is finished when Paseo reported it, when a newer turn follows, or when the agent is not working', () => {
+    const items = [inTurn('T0', sized('s0', 8)), inTurn('T1', sized('s1', 4))]
+    // T1 is the newest and unrecorded while the agent works: it may still be running.
+    expect(turnRows(items, { turns: {}, running: true, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0'])
+    expect(turnRows(items, { turns: { T1: recorded }, running: true, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0', 'T1'])
+    expect(turnRows(items, { turns: {}, running: false, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0', 'T1'])
+    // An unrecorded turn without tool calls has nothing to report; items without a turn have no footer.
+    expect(turnRows([inTurn('T0', message('a', 'Hi')), message('b', 'Legacy')], { turns: {}, running: false, hasOlder: false })).toEqual([])
+  })
+
+  test('the oldest loaded turn may have begun earlier, so its sums are lower bounds', () => {
+    const items = [inTurn('T1', sized('s1', 8)), inTurn('T2', sized('s2', 4))]
+    const rows = turnRows(items, { turns: {}, running: false, hasOlder: true })
+    expect(rows.map(({ turn }) => [turn.turnId, turn.partial])).toEqual([
+      ['T1', true],
+      ['T2', false]
+    ])
+  })
+
+  test('footer and header facts read compactly and exactly', () => {
+    expect(
+      turnFacts({ turnId: 'T1', record: { ...recorded, usage: { ...recorded.usage, cachedInputTokens: 46_100 } }, toolCalls: 7, toolOutputTokens: 18_200, partial: false })
+    ).toEqual([
+      { text: '1k in', detail: '1,204 input tokens' },
+      { text: '46k cached', detail: '46,100 cached input tokens' },
+      { text: '4k out', detail: '3,517 output tokens' },
+      { text: '$0.42', detail: 'Cost $0.42' },
+      { text: '1m 12s', detail: 'Took 1m 12s' },
+      { text: '7 tool calls', detail: '7 tool calls' },
+      { text: '≈18k tok tool output', detail: 'About 18,200 tokens of tool output (characters ÷ 4)' }
+    ])
+    expect(turnFacts({ turnId: 'T1', record: null, toolCalls: 1, toolOutputTokens: 40, partial: true }).map(({ text }) => text)).toEqual([
+      '1+ tool call',
+      '≈40+ tok tool output'
+    ])
+
+    const facts = (call: Parameters<typeof toolCallFacts>[0]) => toolCallFacts(call).map(({ text, tone }) => (tone ? `${text} (${tone})` : text))
+    expect(facts({ toolKind: 'shell', facts: { exitCode: 2 }, size: { lines: 312, approxTokens: 4_100 } })).toEqual([
+      'exit 2 (danger)',
+      '312 lines',
+      '≈4k tok'
+    ])
+    expect(facts({ toolKind: 'edit', facts: { linesAdded: 12, linesRemoved: 3 }, size: { lines: 20, approxTokens: 300 } })).toEqual([
+      '+12 (added)',
+      '−3 (removed)',
+      '≈300 tok'
+    ])
+    expect(facts({ toolKind: 'read', facts: { offset: 100, limit: 50 }, size: { lines: 1, approxTokens: 2 } })).toEqual([
+      'offset 100',
+      'limit 50',
+      '1 line',
+      '≈2 tok'
+    ])
+    expect(
+      facts({ toolKind: 'search', facts: { files: 1, matches: 48, truncated: true, durationMs: 120 }, size: null })
+    ).toEqual(['1 file', '48 matches', 'truncated', '120 ms'])
+    expect(
+      facts({ toolKind: 'fetch', facts: { httpStatus: 404, httpStatusText: 'Not Found', bytes: 14_200, durationMs: 4_250 }, size: null })
+    ).toEqual(['404 Not Found (danger)', '14.2 kB', '4.2 s'])
+    expect(facts({ toolKind: 'subagent', facts: { actions: 9 }, size: { lines: 3, approxTokens: 60 } })).toEqual(['9 tool calls', '3 lines', '≈60 tok'])
+    expect(facts({ toolKind: 'other', facts: {}, size: null })).toEqual([])
+  })
+
+  test('durations and sizes', () => {
+    expect([850, 4_250, 42_900, 72_000, 3_900_000].map(formatDuration)).toEqual(['850 ms', '4.2 s', '42 s', '1m 12s', '1h 5m'])
+    expect([512, 14_200, 3_100_000].map(formatBytes)).toEqual(['512 B', '14.2 kB', '3.1 MB'])
+  })
+
+  test('the timeline keeps the recorded turns of every page it merged, and drops them with the epoch', () => {
+    const first = mergeNewestPage(null, page('e1', [message('a', 'A')], null, [recorded]))
+    expect(first.turns).toEqual({ T1: recorded })
+    const unchanged = mergeNewestPage(first, page('e1', [message('a', 'A')], null, [recorded]))
+    expect(unchanged.turns).toBe(first.turns)
+    const later: AgentTurn = { turnId: 'T2', usage: null, durationMs: null }
+    const grown = mergeNewestPage(first, page('e1', [message('a', 'A'), message('b', 'B')], null, [later]))
+    expect(grown.turns).toEqual({ T1: recorded, T2: later })
+    expect(mergeOlderPage(grown, page('e1', [message('z', 'Z')], null, [{ ...recorded, turnId: 'T0' }]))!.turns).toHaveProperty('T0')
+    expect(mergeNewestPage(grown, page('e2', [message('c', 'C')])).turns).toEqual({})
   })
 })
 

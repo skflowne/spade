@@ -267,13 +267,80 @@
   font-style: italic;
 }
 
-.agent-pane__path {
+/* A call with a path shows the path in place of its summary, with the header's width. */
+.agent-pane__toggle--label {
   flex: none;
-  max-width: 40%;
+}
+
+.agent-pane__path {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-size: var(--cr-conv-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What a collapsed call did and how large its output is; truncates after the summary. */
+.agent-pane__facts,
+.agent-turn__facts {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--cr-conv-text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-pane__facts {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+
+.agent-facts__values {
+  display: inline-flex;
+  gap: var(--cr-space-2);
+}
+
+.agent-fact + .agent-fact::before {
+  margin-right: var(--cr-space-2);
+  color: var(--muted);
+  content: '·';
+}
+
+.agent-fact--added {
+  color: var(--success);
+}
+
+.agent-fact--removed,
+.agent-fact--danger {
+  color: var(--danger);
+}
+
+.agent-facts__details {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A finished turn's totals: one quiet line closing the turn, in the conversation layer. */
+.agent-turn {
+  display: flex;
+  padding-top: var(--cr-space-2);
+  border-top: 1px dashed var(--line);
+}
+
+.agent-turn__facts {
+  white-space: normal;
+}
+
+.agent-turn .agent-facts__values {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 
 .agent-pane__action {
