@@ -5,10 +5,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { NodeSeed } from '../../src/shared/commands'
 import { agentCalls, installAgentScript, setReply } from './agent-harness'
 import {
+  canvasMenu,
   canvasNode,
+  canvasSidebar,
   execute,
   expectCenteredInView,
-  expectClearOfMinimap,
+  expectClearOfOverview,
   expectNoNotice,
   fitAll,
   launch,
@@ -16,12 +18,14 @@ import {
   nodeHeader,
   nodeIdByTitle,
   nodeMenu,
+  openCanvasMenu,
   openProjectFromSidebar,
   projectButton,
   readCanvas,
   renderedViewport,
   scratchDirectory,
   appState,
+  viewControls,
   type Spade
 } from './ui-harness'
 
@@ -55,7 +59,7 @@ async function seed(page: Page, title: string, options: { parent?: string; seed?
   return response.nodeId
 }
 
-const toolbar = (page: Page): Locator => page.getByRole('toolbar', { name: 'Canvas' })
+const backItem = async (page: Page): Promise<Locator> => (await openCanvasMenu(page)).getByRole('menuitem', { name: 'Back' })
 const sidePanel = (page: Page, name: string): Locator => page.getByRole('region', { name, exact: true })
 const searchInput = (page: Page): Locator => page.getByRole('combobox', { name: 'Search nodes' })
 
@@ -115,7 +119,7 @@ test('restores archived nodes from the archived panel, undoes an archive, and ke
     // A whole branch comes back from the panel in one step.
     await nodeMenu(page, 'Root', 'Archive branch')
     for (const title of ['Root', 'Middle', 'Leaf']) await expect(canvasNode(page, title)).toHaveCount(0)
-    await toolbar(page).getByRole('button', { name: 'Archived 1' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Archived 1' }).click()
     const panel = sidePanel(page, 'Archived nodes')
     const rootEntry = panel.getByTestId('archived-entry').filter({ hasText: 'Root' })
     await expect(rootEntry).toContainText('Note')
@@ -134,7 +138,7 @@ test('restores archived nodes from the archived panel, undoes an archive, and ke
     for (const title of ['Root', 'Middle']) await expect(canvasNode(page, title)).toBeVisible()
     await expect(canvasNode(page, 'Leaf')).toHaveCount(0)
     expect((await readCanvas(page)).nodes.find((node) => node.title === 'Leaf')!.archived).toBe(true)
-    await toolbar(page).getByRole('button', { name: 'Archived 1' }).click()
+    await canvasMenu(page, 'Archived')
     await panel.getByTestId('archived-entry').filter({ hasText: 'Leaf' }).getByRole('button', { name: 'Restore Leaf' }).click()
     await expect(canvasNode(page, 'Leaf')).toBeVisible()
 
@@ -185,7 +189,7 @@ test('shows who changed what, attributing and marking an agent change made throu
     await expect(canvasNode(page, 'Draft v2').getByTestId('agent-change-marker')).toHaveText('Changed by Lead agent')
     await expect(canvasNode(page, 'Lead agent').getByTestId('agent-change-marker')).toHaveCount(0)
 
-    await toolbar(page).getByRole('button', { name: 'Activity' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
     const panel = sidePanel(page, 'Activity')
     const entries = panel.getByTestId('activity-entry')
     await expect(entries.first()).toHaveAttribute('data-actor', 'agent')
@@ -270,15 +274,15 @@ test('focuses a node larger than the free canvas area clear of the minimap and t
     await page.keyboard.press('Enter')
     const node = canvasNode(page, 'Large')
     await expectCentered(page, 'Large')
-    await expectClearOfMinimap(page, node)
-    await expectClearOfMinimap(page, node.locator('.react-flow__resize-control.bottom.right'))
+    await expectClearOfOverview(page, node)
+    await expectClearOfOverview(page, node.locator('.react-flow__resize-control.bottom.right'))
     const header = (await nodeHeader(page, 'Large').boundingBox())!
     const pane = (await page.getByTestId('canvas').boundingBox())!
     expect(header.y).toBeGreaterThan(pane.y)
 
     // Without the minimap, the node uses that room.
     const withMinimap = (await renderedViewport(page)).zoom
-    await toolbar(page).getByRole('button', { name: 'Minimap' }).click()
+    await viewControls(page).getByRole('button', { name: 'Minimap' }).click()
     await fitAll(page)
     await searchInput(page).fill('Large')
     await page.keyboard.press('Enter')
@@ -299,7 +303,8 @@ test('moves back and forward through explicit focus moves', async () => {
     await seed(page, 'Beta', { parent: 'Alpha' })
     await seed(page, 'Gamma')
     await fitAll(page)
-    await expect(toolbar(page).getByRole('button', { name: 'Back' })).toBeDisabled()
+    await expect(await backItem(page)).toBeDisabled()
+    await page.keyboard.press('Escape')
 
     await searchInput(page).fill('Beta')
     await page.keyboard.press('Enter')
@@ -314,21 +319,26 @@ test('moves back and forward through explicit focus moves', async () => {
     await expectCentered(page, 'Gamma')
 
     // The minimap moves the viewport without becoming a history entry.
+    // The canvas menu steps through the history too, and shows the shortcuts.
     await page.getByRole('img', { name: 'Minimap' }).click({ position: { x: 20, y: 20 } })
-    await toolbar(page).getByRole('button', { name: 'Back' }).click()
+    const back = await backItem(page)
+    await expect(back).toContainText('Alt+←')
+    await back.click()
     await expectCentered(page, 'Root')
     await page.keyboard.press('Alt+ArrowLeft')
     await expectCentered(page, 'Beta')
-    await expect(toolbar(page).getByRole('button', { name: 'Back' })).toBeDisabled()
+    await expect(await backItem(page)).toBeDisabled()
+    await page.keyboard.press('Escape')
     await page.keyboard.press('Alt+ArrowRight')
     await expectCentered(page, 'Root')
-    await toolbar(page).getByRole('button', { name: 'Forward' }).click()
+    await canvasMenu(page, 'Forward')
     await expectCentered(page, 'Gamma')
-    await expect(toolbar(page).getByRole('button', { name: 'Forward' })).toBeDisabled()
+    await expect((await openCanvasMenu(page)).getByRole('menuitem', { name: 'Forward' })).toBeDisabled()
+    await page.keyboard.press('Escape')
 
     // A node that was archived is skipped.
     await execute(page, { type: 'archiveNode', nodeId: await nodeIdByTitle(page, 'Root') })
-    await toolbar(page).getByRole('button', { name: 'Back' }).click()
+    await canvasMenu(page, 'Back')
     await expectCentered(page, 'Beta')
   } finally {
     await spade.app.close()
@@ -401,7 +411,7 @@ test('follows edges from node chrome, steps between related nodes by keyboard, a
     await canvasNode(page, 'First').getByRole('button', { name: 'Expand node' }).click()
     await expect(nodeBody(page, 'First')).toHaveAttribute('data-active', 'false')
 
-    await toolbar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
     const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
     await expect(help).toContainText('Go to the parent')
     await expect(help).toContainText('Next sibling')
@@ -474,7 +484,7 @@ test('shows a minimap colored by type that moves the viewport and stays toggled 
     await page.mouse.click(box.x + box.width - 12, box.y + box.height - 12)
     await expect.poll(async () => (await renderedViewport(page)).x).not.toBe(before.x)
 
-    const toggle = toolbar(page).getByRole('button', { name: 'Minimap' })
+    const toggle = viewControls(page).getByRole('button', { name: 'Minimap' })
     await toggle.click()
     await expect(minimap).toHaveCount(0)
     await expect(toggle).toHaveAttribute('aria-pressed', 'false')
@@ -486,7 +496,7 @@ test('shows a minimap colored by type that moves the viewport and stays toggled 
     await projectButton(page, first.name).click()
     await expect(canvasNode(page, 'Note one')).toBeVisible()
     await expect(page.getByRole('img', { name: 'Minimap' })).toHaveCount(0)
-    await toolbar(page).getByRole('button', { name: 'Minimap' }).click()
+    await viewControls(page).getByRole('button', { name: 'Minimap' }).click()
     await expect(page.getByRole('img', { name: 'Minimap' })).toBeVisible()
   } finally {
     await spade.app.close()
@@ -505,7 +515,7 @@ test('switches node bodies to previews and the chrome to its overview below the 
     const title = node.getByRole('heading', { name: 'Overview' })
     const fullTitleHeight = (await title.boundingBox())!.height
 
-    const zoomOut = toolbar(page).getByRole('button', { name: 'Zoom out' })
+    const zoomOut = viewControls(page).getByRole('button', { name: 'Zoom out' })
     while ((await renderedViewport(page)).zoom >= 0.5) {
       await zoomOut.click()
       await page.waitForTimeout(250)
@@ -608,7 +618,7 @@ test('stays responsive with 100 mixed nodes: search, activity, minimap, level of
     await expect(page.getByRole('img', { name: 'Minimap' }).locator('.react-flow__minimap-node')).toHaveCount(100)
     await expect(page.getByRole('img', { name: 'Minimap' }).locator('.minimap-node--agent')).toHaveCount(10)
 
-    await toolbar(page).getByRole('button', { name: 'Activity' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
     await expect(sidePanel(page, 'Activity').getByTestId('activity-entry')).toHaveCount(100)
 
     await searchInput(page).fill('Node 73')

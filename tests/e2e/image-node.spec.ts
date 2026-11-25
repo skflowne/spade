@@ -17,7 +17,9 @@ import {
   readCanvas,
   renderedViewport,
   scratchDirectory,
-  type Spade
+  type Spade,
+  openNewNodeDialog,
+  viewControls
 } from './ui-harness'
 import { failInMain, menuEntry, noticeAlerts } from './entity-harness'
 
@@ -65,11 +67,7 @@ async function launchWithProject(userData: string, project: string): Promise<Spa
 }
 
 async function openImageForm(page: Page): Promise<ReturnType<Page['getByRole']>> {
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Image' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New image' })
-  await expect(dialog).toBeVisible()
-  return dialog
+  return openNewNodeDialog(page, 'Image')
 }
 
 async function shownSize(page: Page, title: string): Promise<{ url: string; width: number; height: number } | null> {
@@ -314,7 +312,7 @@ test('at the preview level an image node keeps its image and offers no controls'
   await nodeBody(page, 'wide.png').click()
   await expect(nodeBody(page, 'wide.png').getByRole('toolbar', { name: 'Image' })).toBeVisible()
 
-  const toolbar = page.getByRole('toolbar', { name: 'Canvas' })
+  const toolbar = viewControls(page)
   while ((await renderedViewport(page)).zoom >= PREVIEW_ZOOM_THRESHOLD) {
     await toolbar.getByRole('button', { name: 'Zoom out' }).click()
   }

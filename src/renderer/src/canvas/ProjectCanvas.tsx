@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   applyNodeChanges,
   Background,
@@ -21,6 +22,7 @@ import type { Canvas, CanvasNode, Point, Project, Rect, Size, Viewport } from '@
 import { entities } from '../entities'
 import type { SpawnRequest } from '../entities/types'
 import { useAgentDirectory, useCanvas, useSession, useSpadeStore } from '../store/hooks'
+import { ContextMenu } from '../ui/Menu'
 import { usePrompts } from '../ui/prompts'
 import {
   AgentChangeContext,
@@ -32,8 +34,10 @@ import {
   type CanvasActions,
   type CanvasData,
   type CanvasNavigation,
+  type ContextMenuRequest,
   type PanelId
 } from './CanvasContext'
+import { CanvasSidebar } from './CanvasSidebar'
 import { REFERENCE_EDGE_TYPE, ReferenceEdge, type ReferenceEdgeData } from './edges/ReferenceEdge'
 import { DRAG_HANDLE_CLASS, EntityNode, type EntityFlowNode } from './EntityNode'
 import { canvasOverlays, canvasSidePanels } from './extensions'
@@ -44,11 +48,11 @@ import { overviewTitleScale } from './model/levelOfDetail'
 import { relatedTarget } from './model/relatedNodes'
 import { canvasShortcut } from './model/shortcuts'
 import { focusNodeHeader, isOnNodeHeader } from './nodeFocus'
-import { MINIMAP_BAND } from './overview/CanvasMiniMap'
+import { overviewBand } from './overview/CanvasMiniMap'
+import { paneMenuItems } from './paneMenu'
 import { MoveDialog } from './spawn/MoveDialog'
 import { SpawnDialog, type SpawnDialogMode } from './spawn/SpawnDialog'
 import { SpawnRequests, type SpawnEntry } from './spawn/spawnRequests'
-import { Toolbar } from './Toolbar'
 import { bodyShown, branchMoves, canvasView, type CanvasView, type EdgeView, type NodeView } from './viewModel'
 import { FOCUS_MARGIN, focusViewport, type FocusMode } from './viewportMath'
 
@@ -58,7 +62,8 @@ const VIEWPORT_SAVE_DELAY_MS = 400
 const nodeTypes: NodeTypes = { entity: EntityNode }
 const edgeTypes: EdgeTypes = { [REFERENCE_EDGE_TYPE]: ReferenceEdge }
 
-export function ProjectCanvas({ project }: { project: Project }): React.JSX.Element {
+// `sidebarSlot` is where the sidebar shows this canvas's own section; the canvas renders it there.
+export function ProjectCanvas({ project, sidebarSlot }: { project: Project; sidebarSlot: HTMLElement | null }): React.JSX.Element {
   const canvas = useCanvas(project.id)
   if (!canvas) {
     return (
@@ -69,7 +74,7 @@ export function ProjectCanvas({ project }: { project: Project }): React.JSX.Elem
   }
   return (
     <ReactFlowProvider>
-      <CanvasSurface project={project} canvas={canvas} />
+      <CanvasSurface project={project} canvas={canvas} sidebarSlot={sidebarSlot} />
     </ReactFlowProvider>
   )
 }
@@ -94,7 +99,15 @@ function isEditable(target: EventTarget | null): boolean {
   return target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null
 }
 
-function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }): React.JSX.Element {
+function CanvasSurface({
+  project,
+  canvas,
+  sidebarSlot
+}: {
+  project: Project
+  canvas: Canvas
+  sidebarSlot: HTMLElement | null
+}): React.JSX.Element {
   const store = useSpadeStore()
   const prompts = usePrompts()
   const flow = useReactFlow()
@@ -144,6 +157,7 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
   const [history, setHistory] = useState<FocusHistory>(EMPTY_FOCUS_HISTORY)
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null)
   const [panel, setPanel] = useState<PanelState | null>(null)
+  const [contextMenu, setContextMenu] = useState<ContextMenuRequest | null>(null)
 
   const latest = useRef({ view, canvas, picking, history, activeNodeId, currentNodeId })
   latest.current = { view, canvas, picking, history, activeNodeId, currentNodeId }
@@ -215,24 +229,24 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
     )
   }, [])
 
-  // Fitting frames the nodes in the canvas area the minimap leaves free.
+  // Fitting frames the nodes in the canvas area the overview leaves free.
   const { minimap } = useSession()
   const fitViewOptions = useMemo<FitViewOptions>(
     () => ({
-      padding: { x: FIT_PADDING, top: FIT_PADDING, bottom: minimap ? `${MINIMAP_BAND + FOCUS_MARGIN}px` : FIT_PADDING },
+      padding: { x: FIT_PADDING, top: FIT_PADDING, bottom: `${overviewBand(minimap) + FOCUS_MARGIN}px` },
       maxZoom: 1
     }),
     [minimap]
   )
 
   const pendingFocus = useRef<{ nodeId: string; mode: FocusMode } | null>(null)
-  // Focusing centers in the area the minimap leaves free.
+  // Focusing centers in the area the overview leaves free.
   const focusRect = useCallback(
     (rect: Rect, mode: FocusMode = 'readable') => {
       const element = container.current
       if (!element) return
       const screen = { width: element.clientWidth, height: element.clientHeight }
-      const covered = { bottom: minimap ? MINIMAP_BAND : 0 }
+      const covered = { bottom: overviewBand(minimap) }
       void flow.setViewport(focusViewport(rect, screen, mode, ZOOM_LIMITS, covered))
     },
     [flow, minimap]
@@ -318,7 +332,7 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [navigate, stepHistory])
 
-  // --- Actions shared with nodes, dialogs, the toolbar, and extensions ---
+  // --- Actions shared with nodes, dialogs, overlays, the sidebar section, and extensions ---
 
   const actions = useMemo<CanvasActions>(() => {
     const pickNode = (prompt: string): Promise<string | null> =>
@@ -367,8 +381,8 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
         if (label === null) return
         await execute({ type: 'connectNodes', fromNodeId: nodeId, toNodeId: target, ...(label ? { label } : {}) })
       },
-      openCreate({ entityType, sourceNodeId }) {
-        spawns.open({ kind: 'create', entityType: entityType ?? null, sourceNodeId: sourceNodeId ?? null })
+      openCreate({ entityType, sourceNodeId, position }) {
+        spawns.open({ kind: 'create', entityType: entityType ?? null, sourceNodeId: sourceNodeId ?? null, position: position ?? null })
       },
       requestSpawn(request: SpawnRequest) {
         return spawns.open({ kind: 'seeded', request }).result
@@ -385,7 +399,8 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
           if (!response.ok) clearPending([nodeId])
         })
         void commitMoves([{ nodeId, position: { x: rect.x, y: rect.y } }])
-      }
+      },
+      openContextMenu: setContextMenu
     }
     // commitMoves and clearPending only touch refs and stable setters.
   }, [execute, focusRect, navigate, stepHistory, flow, fitViewOptions, spawns, store, prompts])
@@ -451,75 +466,87 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
           <CanvasNavigationContext.Provider value={navigation}>
             <AgentChangeContext.Provider value={agentChanges}>
               <CanvasInteractionContext.Provider value={interaction}>
-                <div className="canvas-frame">
-                  <Toolbar />
-                  <div className="canvas-stage">
-                    <div
-                      ref={container}
-                      className={picking ? 'canvas canvas--picking' : 'canvas'}
-                      data-testid="canvas"
-                      aria-label={`Canvas of ${project.name}`}
-                      role="region"
+                <div className="canvas-stage">
+                  <div
+                    ref={container}
+                    className={picking ? 'canvas canvas--picking' : 'canvas'}
+                    data-testid="canvas"
+                    aria-label={`Canvas of ${project.name}`}
+                    role="region"
+                  >
+                    <ReactFlow<EntityFlowNode, Edge>
+                      nodes={nodes}
+                      edges={edges}
+                      nodeTypes={nodeTypes}
+                      edgeTypes={edgeTypes}
+                      onNodesChange={onNodesChange}
+                      onEdgesChange={onEdgesChange}
+                      onNodeDragStart={onNodeDragStart}
+                      onNodeDrag={onNodeDrag}
+                      onNodeDragStop={onNodeDragStop}
+                      onNodeClick={(_event, node) => {
+                        const current = latest.current.picking
+                        if (!current) {
+                          setCurrentNodeId(node.id)
+                          return
+                        }
+                        setPicking(null)
+                        current.resolve(node.id)
+                      }}
+                      onPaneClick={() => {
+                        if (!latest.current.picking) setActiveNodeId(null)
+                      }}
+                      onPaneContextMenu={(event) => {
+                        event.preventDefault()
+                        if (latest.current.picking) return
+                        const at = { x: event.clientX, y: event.clientY }
+                        setContextMenu({
+                          at,
+                          label: 'Canvas actions',
+                          items: paneMenuItems({
+                            actions,
+                            navigation,
+                            position: flow.screenToFlowPosition(at),
+                            zoomToActualSize: () => void flow.zoomTo(1)
+                          })
+                        })
+                      }}
+                      onMoveEnd={(_event, viewport) => {
+                        if (pendingViewport.current) clearTimeout(pendingViewport.current.timer)
+                        pendingViewport.current = { viewport, timer: setTimeout(flushViewport, VIEWPORT_SAVE_DELAY_MS) }
+                      }}
+                      defaultViewport={initialViewport ?? undefined}
+                      fitView={initialViewport === null && canvas.nodes.length > 0}
+                      fitViewOptions={fitViewOptions}
+                      minZoom={ZOOM_LIMITS.minZoom}
+                      maxZoom={ZOOM_LIMITS.maxZoom}
+                      nodesConnectable={false}
+                      nodesFocusable={false}
+                      edgesFocusable={false}
+                      deleteKeyCode={null}
+                      zoomOnDoubleClick={false}
+                      onlyRenderVisibleElements={false}
+                      proOptions={{ hideAttribution: true }}
+                      colorMode="dark"
                     >
-                      <ReactFlow<EntityFlowNode, Edge>
-                        nodes={nodes}
-                        edges={edges}
-                        nodeTypes={nodeTypes}
-                        edgeTypes={edgeTypes}
-                        onNodesChange={onNodesChange}
-                        onEdgesChange={onEdgesChange}
-                        onNodeDragStart={onNodeDragStart}
-                        onNodeDrag={onNodeDrag}
-                        onNodeDragStop={onNodeDragStop}
-                        onNodeClick={(_event, node) => {
-                          const current = latest.current.picking
-                          if (!current) {
-                            setCurrentNodeId(node.id)
-                            return
-                          }
-                          setPicking(null)
-                          current.resolve(node.id)
-                        }}
-                        onPaneClick={() => {
-                          if (!latest.current.picking) setActiveNodeId(null)
-                        }}
-                        onMoveEnd={(_event, viewport) => {
-                          if (pendingViewport.current) clearTimeout(pendingViewport.current.timer)
-                          pendingViewport.current = { viewport, timer: setTimeout(flushViewport, VIEWPORT_SAVE_DELAY_MS) }
-                        }}
-                        defaultViewport={initialViewport ?? undefined}
-                        fitView={initialViewport === null && canvas.nodes.length > 0}
-                        fitViewOptions={fitViewOptions}
-                        minZoom={ZOOM_LIMITS.minZoom}
-                        maxZoom={ZOOM_LIMITS.maxZoom}
-                        nodesConnectable={false}
-                        nodesFocusable={false}
-                        edgesFocusable={false}
-                        deleteKeyCode={null}
-                        zoomOnDoubleClick={false}
-                        onlyRenderVisibleElements={false}
-                        proOptions={{ hideAttribution: true }}
-                        colorMode="dark"
-                      >
-                        <Background variant={BackgroundVariant.Dots} gap={19} size={1} />
-                        {canvasOverlays.map((Overlay, index) => (
-                          <Overlay key={index} />
-                        ))}
-                      </ReactFlow>
-                      {picking ? (
-                        <div className="picking-banner" data-testid="picking-banner" role="status">
-                          <span>{picking.prompt}</span>
-                          <kbd>Esc</kbd>
-                          <span>to cancel</span>
-                        </div>
-                      ) : null}
-                    </div>
-                    {OpenPanel ? (
-                      <aside className="canvas-side-panels" aria-label="Canvas panels">
-                        <OpenPanel />
-                      </aside>
+                      <Background variant={BackgroundVariant.Dots} gap={19} size={1} />
+                      {canvasOverlays.map((Overlay, index) => (
+                        <Overlay key={index} />
+                      ))}
+                    </ReactFlow>
+                    {picking ? (
+                      <div className="picking-banner" data-testid="picking-banner" role="status">
+                        <span>{picking.prompt}</span>
+                        <kbd>Esc</kbd>
+                        <span>to cancel</span>
+                      </div>
                     ) : null}
                   </div>
+                  {OpenPanel ? (
+                    <aside className="canvas-side-panels" aria-label="Canvas panels">
+                      <OpenPanel />
+                    </aside>
+                  ) : null}
                 </div>
                 {spawn ? (
                   <SpawnDialog
@@ -532,6 +559,16 @@ function CanvasSurface({ project, canvas }: { project: Project; canvas: Canvas }
                   />
                 ) : null}
                 {moving ? <MoveDialog key={moving} nodeId={moving} open={picking === null} onDone={() => setMoving(null)} /> : null}
+                {contextMenu ? (
+                  <ContextMenu
+                    key={`${contextMenu.at.x},${contextMenu.at.y}`}
+                    at={contextMenu.at}
+                    label={contextMenu.label}
+                    items={contextMenu.items}
+                    onClose={() => setContextMenu(null)}
+                  />
+                ) : null}
+                {sidebarSlot ? createPortal(<CanvasSidebar />, sidebarSlot) : null}
               </CanvasInteractionContext.Provider>
             </AgentChangeContext.Provider>
           </CanvasNavigationContext.Provider>

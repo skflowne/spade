@@ -103,13 +103,60 @@ export async function renderedViewport(page: Page): Promise<Viewport> {
   return { zoom: Number(match[1]), x: Number(match[2]), y: Number(match[3]) }
 }
 
-export async function createNoteFromToolbar(
+// Zoom, fit all, and the minimap toggle, on top of the minimap.
+export function viewControls(page: Page): Locator {
+  return page.getByRole('toolbar', { name: 'View' })
+}
+
+// The open canvas's section of the sidebar: search, the side panel toggles, and the keyboard shortcuts.
+export function canvasSidebar(page: Page): Locator {
+  return page.getByRole('navigation', { name: 'Projects' }).getByRole('region', { name: 'Canvas', exact: true })
+}
+
+export type CanvasPoint = { x: number; y: number }
+
+// The first point, scanning from the canvas's top-left, where nothing but empty canvas takes the pointer.
+export async function emptyCanvasSpot(page: Page): Promise<CanvasPoint> {
+  return page.getByTestId('canvas').evaluate((canvas) => {
+    const box = canvas.getBoundingClientRect()
+    for (let y = 40; y < box.height - 40; y += 40) {
+      for (let x = 40; x < box.width - 40; x += 40) {
+        if (document.elementFromPoint(box.left + x, box.top + y)?.classList.contains('react-flow__pane')) return { x, y }
+      }
+    }
+    throw new Error('No empty canvas to right-click')
+  })
+}
+
+// Right-clicks empty canvas at `at` (pixels from the canvas's top-left; by default the first empty spot) and
+// returns the menu it opens.
+export async function openCanvasMenu(page: Page, at?: CanvasPoint): Promise<Locator> {
+  await page.getByTestId('canvas').click({ button: 'right', position: at ?? (await emptyCanvasSpot(page)) })
+  const menu = page.getByRole('menu', { name: 'Canvas actions' })
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+export async function canvasMenu(page: Page, item: string): Promise<void> {
+  await (await openCanvasMenu(page)).getByRole('menuitem', { name: item }).click()
+}
+
+// Opens the new-node dialog for `typeName` (e.g. 'Web page') from the canvas menu's New node submenu.
+export async function openNewNodeDialog(page: Page, typeName: string, at?: CanvasPoint): Promise<Locator> {
+  const menu = await openCanvasMenu(page, at)
+  await menu.getByRole('menuitem', { name: 'New node' }).click()
+  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: typeName, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: `New ${typeName.toLowerCase()}` })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+export async function createNoteFromCanvasMenu(
   page: Page,
-  input: { title: string; body?: string }
+  input: { title: string; body?: string },
+  at?: CanvasPoint
 ): Promise<void> {
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Note' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New note' })
+  const dialog = await openNewNodeDialog(page, 'Note', at)
   await dialog.getByLabel('Title', { exact: true }).fill(input.title)
   if (input.body !== undefined) await dialog.getByLabel('Text', { exact: true }).fill(input.body)
   await dialog.getByRole('button', { name: 'Create' }).click()
@@ -121,26 +168,29 @@ export async function expectNoNotice(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'Notices' }).getByRole('alert')).toHaveCount(0)
 }
 
-// The element lies wholly outside the shown minimap, so the minimap cannot take the pointer from its edges.
-export async function expectClearOfMinimap(page: Page, element: Locator): Promise<void> {
-  const minimap = (await page.getByRole('img', { name: 'Minimap' }).boundingBox())!
+// The element lies wholly outside the shown minimap and the view controls, so neither can take the pointer
+// from its edges.
+export async function expectClearOfOverview(page: Page, element: Locator): Promise<void> {
   const box = (await element.boundingBox())!
-  const overlaps =
-    box.x < minimap.x + minimap.width &&
-    minimap.x < box.x + box.width &&
-    box.y < minimap.y + minimap.height &&
-    minimap.y < box.y + box.height
-  expect(overlaps, `${JSON.stringify(box)} overlaps the minimap at ${JSON.stringify(minimap)}`).toBe(false)
+  for (const overlay of [page.getByRole('img', { name: 'Minimap' }), viewControls(page)]) {
+    const covered = (await overlay.boundingBox())!
+    const overlaps =
+      box.x < covered.x + covered.width &&
+      covered.x < box.x + box.width &&
+      box.y < covered.y + covered.height &&
+      covered.y < box.y + box.height
+    expect(overlaps, `${JSON.stringify(box)} overlaps an overlay at ${JSON.stringify(covered)}`).toBe(false)
+  }
 }
 
 type Box = { x: number; y: number; width: number; height: number }
 
-// The part of the canvas no overlay covers, in page coordinates: above the shown minimap. Measured from the
-// rendered overlays, independently of how the canvas computes its focus.
+// The part of the canvas no overlay covers, in page coordinates: above the view controls, which sit on top of
+// the minimap when it is shown. Measured from the rendered overlays, independently of how the canvas computes
+// its focus.
 export async function unobstructedArea(page: Page): Promise<Box> {
   const pane = (await page.getByTestId('canvas').boundingBox())!
-  const minimap = page.getByRole('img', { name: 'Minimap' })
-  const bottom = (await minimap.count()) > 0 ? (await minimap.boundingBox())!.y : pane.y + pane.height
+  const bottom = (await viewControls(page).boundingBox())!.y
   return { x: pane.x, y: pane.y, width: pane.width, height: bottom - pane.y }
 }
 
@@ -284,7 +334,7 @@ export async function bodyRenders(page: Page, nodeId: string): Promise<number> {
 // the click, so an unchanged viewport is only trusted once it has held long enough for a fit to have landed.
 export async function fitAll(page: Page): Promise<void> {
   const before = JSON.stringify(await renderedViewport(page))
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Fit all' }).click()
+  await viewControls(page).getByRole('button', { name: 'Fit all' }).click()
   let previous = before
   let since = Date.now()
   await expect

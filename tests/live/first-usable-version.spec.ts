@@ -15,11 +15,13 @@ import { indexTree } from '../../src/shared/tree'
 import { png } from '../e2e/agent-harness'
 import {
   canvasNode,
-  createNoteFromToolbar,
+  canvasSidebar,
+  createNoteFromCanvasMenu,
   fitAll,
   nodeBody,
   nodeHeader,
   nodeMenu,
+  openNewNodeDialog,
   pickNext,
   projectButton,
   readCanvas,
@@ -240,7 +242,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await empty.getByRole('button', { name: 'Open project…' }).click()
   await expect(projectButton(page, basename(quietRoot))).toHaveAttribute('aria-current', 'page')
   const quietProjectId = (await state(page)).selectedProjectId!
-  await createNoteFromToolbar(page, { title: 'Quiet note', body: 'Only in the quiet project' })
+  await createNoteFromCanvasMenu(page, { title: 'Quiet note', body: 'Only in the quiet project' })
 
   await pickNext(app, agentRoot)
   await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Open project…' }).click()
@@ -267,9 +269,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
     secureUrl,
     pageUrl
   ].join('\n')
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-  const form = page.getByRole('dialog', { name: 'New agent' })
+  const form = await openNewNodeDialog(page, 'Agent')
   await expect(form.getByLabel('Provider', { exact: true })).toBeEnabled({ timeout: 60_000 })
   await form.getByLabel('Provider', { exact: true }).selectOption('claude')
   await form.getByLabel('Model', { exact: true }).selectOption(MODEL)
@@ -343,13 +343,13 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await page.screenshot({ path: join(SHOTS, '01-agent-tree.png') })
 
   // The Activity panel names the agent as the author of its changes.
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Activity' }).click()
+  await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
   const activity = page.getByTestId('activity-entry').and(page.locator('[data-actor="agent"]'))
   await expect(activity.first()).toBeVisible()
   expect(await activity.count()).toBeGreaterThanOrEqual(4)
   for (const name of await activity.locator('.activity-entry__name').allInnerTexts()) expect(name.trim()).toBe(AGENT_TITLE)
   await page.screenshot({ path: join(SHOTS, '04-activity-panel.png') })
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Activity' }).click()
+  await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
 
   // B5: the final answer's path, image, and links are actionable chips.
   body = await showNode(page, AGENT_TITLE)
@@ -468,14 +468,11 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await page.screenshot({ path: join(SHOTS, '07-after-relaunch.png') })
 
   // A follow-up from the composer with one attached context node the agent has not seen.
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Note' }).click()
-  const noteForm = page.getByRole('dialog', { name: 'New note' })
+  await nodeMenu(page, AGENT_TITLE, 'Spawn connected…')
+  const noteForm = page.getByRole('dialog', { name: `Spawn from ${AGENT_TITLE}` })
+  await noteForm.getByRole('radio', { name: 'Note', exact: true }).check()
   await noteForm.getByLabel('Title', { exact: true }).fill('Codeword')
   await noteForm.getByLabel('Text', { exact: true }).fill(`The codeword is ${codeword}.`)
-  await noteForm.getByRole('radio', { name: 'Pick a tree or node' }).check()
-  await noteForm.getByRole('treeitem', { name: AGENT_TITLE, exact: true }).click()
-  await noteForm.getByRole('radio', { name: 'Attach to this node' }).check()
   await noteForm.getByRole('button', { name: 'Create' }).click()
   await expect(noteForm).toBeHidden()
 

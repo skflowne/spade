@@ -36,7 +36,9 @@ import {
   renderedViewport,
   scratchDirectory,
   selectedProjectId,
-  type Spade
+  type Spade,
+  openNewNodeDialog,
+  viewControls
 } from './ui-harness'
 
 let scratch: string
@@ -179,9 +181,7 @@ test('the spawn form lists Paseo providers, explains an unreachable Paseo, and r
   const { page, app } = session
   try {
     const openForm = async (): Promise<Locator> => {
-      await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-      await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-      return page.getByRole('dialog', { name: 'New agent' })
+      return openNewNodeDialog(page, 'Agent')
     }
     let dialog = await openForm()
     await expect(dialog.getByRole('alert')).toContainText('Paseo is disabled for this session')
@@ -410,7 +410,7 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
     await execute(page, { type: 'expandNode', nodeId })
     await remembered()
 
-    const toolbar = page.getByRole('toolbar', { name: 'Canvas' })
+    const toolbar = viewControls(page)
     const zoom = async (direction: 'out' | 'in'): Promise<void> => {
       while (direction === 'out' ? (await renderedViewport(page)).zoom >= PREVIEW_ZOOM_THRESHOLD : (await renderedViewport(page)).zoom < PREVIEW_ZOOM_THRESHOLD) {
         await toolbar.getByRole('button', { name: direction === 'out' ? 'Zoom out' : 'Zoom in' }).click()
