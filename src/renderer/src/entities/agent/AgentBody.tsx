@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { PASEO_PROVIDER_SUBAGENT_KIND, type AgentConfig } from '@shared/builtinEntities'
 import type { PermissionBehavior } from '@shared/agents'
 import { DEFAULT_CONVERSATION_EXPANSION } from '@shared/domain'
@@ -7,16 +7,14 @@ import { focusNodeHeader } from '../../canvas/nodeFocus'
 import type { AnnotateHandler, SubmitHandler } from '../../rich'
 import { useAgentRuntime, useAppState } from '../../store/hooks'
 import type { EntityBodyProps } from '../types'
+import { AgentSettings } from './AgentSettings'
 import { ArtifactLayer } from './ArtifactLayer'
 import { Composer } from './Composer'
 import { ConversationContext, type ConversationServices } from './ConversationContext'
 import { ConversationView } from './ConversationView'
 import { conversationState } from './conversationState'
-import { effectiveExpansion, type ExpansionOverride } from './expansion'
-import { ExpansionControl } from './ExpansionControl'
-import { ModeSelect } from './ModeSelect'
 import { Permissions } from './Permissions'
-import { agentStatusOf, lastAssistantExcerpt, promptBlockReason, runtimeIdentity } from './status'
+import { agentStatusOf, lastAssistantExcerpt, promptBlockReason } from './status'
 import { openSubagentNode } from './Subagents'
 import { createAnswerSubmitter } from './submission'
 import { useTimeline } from './useTimeline'
@@ -48,9 +46,7 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
   const runtime = useAgentRuntime(node.id)
   const app = useAppState()
   const timeline = useTimeline(node.id, runtime?.resourceState ?? null)
-  const global = app?.settings.conversationExpansion ?? DEFAULT_CONVERSATION_EXPANSION
-  const override = useOverride(config.expansion)
-  const expansion = useMemo(() => effectiveExpansion(global, override.value), [global, override.value])
+  const expansion = app?.settings.conversationExpansion ?? DEFAULT_CONVERSATION_EXPANSION
   const blocked = promptBlockReason(node, runtime)
   const annotations = conversationState(node.id).annotations
   const latest = useRef({ blocked, nodeId: node.id })
@@ -105,16 +101,6 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
     [expansion, annotations, answerHandlers, blocked, subagentIds, openSubagent, leaveAnswer]
   )
 
-  const setOverride = (value: ExpansionOverride | undefined): void => {
-    override.set(value)
-    // updateNode replaces the whole config.
-    const next: AgentConfig = { ...config, expansion: value }
-    if (value === undefined) delete next.expansion
-    void host.execute({ type: 'updateNode', nodeId: node.id, patch: { config: next } }).then((response) => {
-      if (!response.ok) override.set(null)
-    })
-  }
-
   const interrupt = async (): Promise<void> => {
     const result = await window.spadeHost.agents
       .interrupt(node.id)
@@ -124,8 +110,8 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
 
   const running = runtime?.activity === 'running' || runtime?.activity === 'starting'
   const items = timeline.state?.items ?? []
-  // Provider-native sub-agents have no mode in Paseo.
-  const modeRuntime = runtime !== null && node.resourceRef?.kind !== PASEO_PROVIDER_SUBAGENT_KIND ? runtime : null
+  // Provider-native sub-agents have no model or mode to change in Paseo.
+  const managed = runtime !== null && node.resourceRef?.kind !== PASEO_PROVIDER_SUBAGENT_KIND ? runtime : null
   const respondToPermission = useCallback(
     (requestId: string, behavior: PermissionBehavior) =>
       window.spadeHost.agents.respondToPermission(latest.current.nodeId, requestId, behavior),
@@ -136,22 +122,6 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
     <ArtifactLayer projectId={project.id} projectRoot={project.rootPath} nodeId={node.id} host={host} revision={timeline.state}>
       <ConversationContext.Provider value={services}>
         <div className="agent-body">
-          <div className="agent-toolbar">
-            <span className="agent-toolbar__identity mono" title={runtime?.cwd ?? project.rootPath}>
-              {runtimeIdentity(modeRuntime ? { ...modeRuntime, mode: null } : (runtime ?? config)) || config.provider}
-            </span>
-            {modeRuntime ? (
-              <ModeSelect
-                agentId={modeRuntime.agentId}
-                provider={modeRuntime.provider}
-                mode={modeRuntime.mode}
-                label="Mode"
-                blocked={blocked}
-                notify={notify}
-              />
-            ) : null}
-            <ExpansionControl global={global} override={override.value} onChange={setOverride} />
-          </div>
           <StateBanner
             nodeHasAgent={node.resourceRef !== null}
             resourceState={runtime?.resourceState ?? null}
@@ -182,27 +152,21 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
             running={running}
             send={(text, contextNodeIds) => prompt(text, contextNodeIds)}
             interrupt={interrupt}
+            footer={
+              <AgentSettings
+                provider={runtime?.provider ?? config.provider}
+                model={runtime ? runtime.model : config.model}
+                agent={managed}
+                cwd={runtime?.cwd ?? project.rootPath}
+                blocked={blocked}
+                notify={notify}
+              />
+            }
           />
         </div>
       </ConversationContext.Provider>
     </ArtifactLayer>
   )
-}
-
-// The override as last chosen here, until the node's record catches up: quick successive changes build
-// on each other instead of on a stale record.
-function useOverride(stored: ExpansionOverride | undefined): {
-  value: ExpansionOverride | undefined
-  set(value: ExpansionOverride | undefined | null): void
-} {
-  const [local, setLocal] = useState<{ value: ExpansionOverride | undefined } | null>(null)
-  useEffect(() => {
-    if (local !== null && JSON.stringify(local.value) === JSON.stringify(stored)) setLocal(null)
-  }, [local, stored])
-  return {
-    value: local === null ? stored : local.value,
-    set: (value) => setLocal(value === null ? null : { value })
-  }
 }
 
 function StateBanner(props: {

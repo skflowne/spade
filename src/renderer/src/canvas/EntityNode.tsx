@@ -105,7 +105,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
           handleClassName="spade-node__resize-handle"
           onResizeEnd={(_event, params) => actions.finishResize(id, params)}
         />
-        <Handle type="target" position={Position.Left} isConnectable={false} className="spade-node__handle" />
+        <Handle type="target" position={Position.Top} isConnectable={false} className="spade-node__handle" />
         <header
           className={`spade-node__header ${DRAG_HANDLE_CLASS}`}
           data-testid="node-header"
@@ -195,7 +195,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             </div>
           </div>
         )}
-        <Handle type="source" position={Position.Right} isConnectable={false} className="spade-node__handle" />
+        <Handle type="source" position={Position.Bottom} isConnectable={false} className="spade-node__handle" />
       </article>
       {Drawer && drawerOpen && detail === 'full' && resolved.kind === 'ready' ? (
         // Outside the node's box: the node keeps its size and its body its width.

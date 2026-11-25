@@ -282,8 +282,7 @@ class PaseoAgentService implements SpadeAgentService {
       provider: snapshot.provider,
       model: snapshot.model ?? config.model,
       mode: snapshot.mode ?? mode,
-      prompt: config.prompt,
-      ...(config.expansion === undefined ? {} : { expansion: config.expansion })
+      prompt: config.prompt
     }
     return {
       resourceRef: agentResourceRef(snapshot.id),
@@ -447,6 +446,22 @@ class PaseoAgentService implements SpadeAgentService {
     if (!nonEmpty(modeId)) throw new AgentServiceError('invalid-argument', 'A mode is a non-empty provider mode id.')
     this.requireFollowedAgent(agentId)
     await callPaseo('change the mode', () => this.paseo.setAgentMode(agentId, modeId))
+    this.request((pending) => pending.fetch.add(agentId))
+  }
+
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    if (!nonEmpty(modelId)) throw new AgentServiceError('invalid-argument', 'A model is a non-empty provider model id.')
+    this.requireFollowedAgent(agentId)
+    await callPaseo('change the model', () => this.paseo.setAgentModel(agentId, modelId))
+    this.request((pending) => pending.fetch.add(agentId))
+  }
+
+  async setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void> {
+    if (!nonEmpty(thinkingOptionId)) {
+      throw new AgentServiceError('invalid-argument', 'A thinking option is a non-empty provider thinking option id.')
+    }
+    this.requireFollowedAgent(agentId)
+    await callPaseo('change the thinking option', () => this.paseo.setAgentThinkingOption(agentId, thinkingOptionId))
     this.request((pending) => pending.fetch.add(agentId))
   }
 
@@ -645,6 +660,14 @@ class PaseoAgentService implements SpadeAgentService {
           this.syncTimelineWatch()
         }
         return
+      case 'turn-usage': {
+        const snapshot = this.snapshots.get(event.agentId)
+        if (!snapshot || !this.follows(event.agentId)) return
+        // As Paseo merges it into `lastUsage`.
+        this.snapshots.set(event.agentId, { ...snapshot, usage: { ...snapshot.usage, ...event.usage } })
+        this.updateAgentRuntimes(event.agentId)
+        return
+      }
       case 'timeline':
         for (const entry of this.nodesByAgent.get(event.agentId) ?? []) {
           if (entry.target.kind === 'agent') this.scheduleTimeline(entry.node.id)

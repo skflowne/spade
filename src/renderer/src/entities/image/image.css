@@ -12,11 +12,52 @@
   min-height: 0;
 }
 
-.image-node__image {
+/* Zoomable image, in the node and the full-size view */
+
+.image-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.image-stage--interactive {
+  cursor: grab;
+  touch-action: none;
+}
+
+.image-stage--panning {
+  cursor: grabbing;
+}
+
+.image-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Until the frame and the image size are known, CSS alone fits the image. */
+.image-stage__image {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.image-stage__image--placed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+}
+
+.image-zoom__percent {
+  align-self: center;
+  min-width: 5ch;
+  padding: 0 var(--cr-space-2);
+  color: var(--muted);
+  font-size: var(--cr-text-sm);
+  text-align: right;
 }
 
 .image-node__caption {
@@ -89,6 +130,14 @@
   box-shadow: var(--cr-shadow-1);
 }
 
+.image-node__toolbar--zoom {
+  top: auto;
+  right: auto;
+  bottom: var(--cr-space-4);
+  left: var(--cr-space-4);
+  align-items: center;
+}
+
 .image-node__action {
   min-height: 26px;
   padding: 0 var(--cr-space-4);
@@ -143,11 +192,11 @@
   font-size: var(--cr-text-sm);
 }
 
-.image-lightbox__stage {
-  display: flex;
+.image-lightbox__stage.image-stage {
+  position: relative;
+  inset: auto;
   flex: 1;
   min-height: 0;
-  overflow: auto;
   margin: 0 var(--cr-space-7) var(--cr-space-6);
   border: var(--cr-border);
   border-radius: var(--cr-radius-control);
@@ -155,27 +204,14 @@
 }
 
 .image-lightbox__stage:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.image-lightbox__stage img {
-  flex: none;
-  max-width: none;
-  margin: auto;
-}
-
-.image-lightbox__stage--fit img {
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
 }
 
 .image-lightbox__spacer {
   flex: 1;
 }
 
+.image-node__toolbar [aria-pressed='true'],
 .image-lightbox [aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
   color: var(--accent);

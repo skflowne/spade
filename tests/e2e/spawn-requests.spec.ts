@@ -119,18 +119,18 @@ test.describe('spawn commands', () => {
     origin: 'spawned',
     createdAt: at
   })
-  // Lead (an agent, 640×720) at the origin with a note child (320×200) to its right; Root is a note tree below.
+  // Lead (an agent, 640×720) at the origin with a note child (320×200) below it; Root is a note tree to its right.
   const canvas: Canvas = {
     ...createEmptyCanvas('project'),
-    nodes: [node('lead', 'agent', { x: 0, y: 0 }, 'ws'), node('spec', 'note', { x: 800, y: 0 }), node('root', 'note', { x: 0, y: 2000 })],
+    nodes: [node('lead', 'agent', { x: 0, y: 0 }, 'ws'), node('spec', 'note', { x: 0, y: 880 }), node('root', 'note', { x: 1000, y: 0 })],
     edges: [child('lead', 'spec')]
   }
   const agentSeed = { entityType: 'agent', config: { provider: 'claude', model: null, mode: null, prompt: 'Go' } }
   const noteSeed = { entityType: 'note', config: { body: '' } }
   const build = (seed: NodeSeed, sourceNodeId: string | null, choice: TargetChoice): CanvasCommand | null =>
     spawnCommand({ canvas, entities: registry, seed, sourceNodeId, choice, origin: 'spawned' })
-  // Beside Lead at the spacing between trees, moved down past the note child it would otherwise touch.
-  const besideLead = { x: 640 + TREE_SPACING, y: 200 + TREE_SPACING }
+  // Beside Lead at the spacing between trees, moved right past the Root tree it would otherwise touch.
+  const besideLead = { x: 1000 + 320 + TREE_SPACING, y: 0 }
 
   test('an agent started from an agent node is placed next to it, unconnected, in its workspace', () => {
     expect(build(agentSeed, 'lead', { kind: 'source' })).toEqual({

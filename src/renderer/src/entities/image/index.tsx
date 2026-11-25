@@ -5,7 +5,15 @@ import { TextField } from '../../ui/fields'
 import { defineEntityRenderer } from '../registry'
 import type { EntityCreateFormProps, EntityMenuAction } from '../types'
 import { ImageBody } from './ImageBody'
-import { copyImagePath, imageBodyOf, revealImage, type ImageBodyControls } from './imageRequests'
+import {
+  copyImagePath,
+  imageBodyOf,
+  requestSizingOnMount,
+  revealImage,
+  takePendingSizing,
+  type ImageBodyControls,
+  type ImageNodeSizing
+} from './imageRequests'
 import { icons } from '../../ui/icons'
 
 function ImageCreateForm({ project, formId, onSubmit }: EntityCreateFormProps): React.JSX.Element {
@@ -83,8 +91,38 @@ export const imageRenderer = defineEntityRenderer<ImageConfig>({
       if (current) act(current)
       else host.notify('The image is not shown right now; expand the node and try again.')
     }
+    // A collapsed node is expanded first; its body resizes it once the image is known.
+    const sizeNode = (sizing: ImageNodeSizing) => () => {
+      const current = imageBodyOf(node.id)
+      if (current) {
+        current.sizeNode(sizing)
+        return
+      }
+      if (!node.collapsed) {
+        host.notify('The image is not shown right now; try again.')
+        return
+      }
+      requestSizingOnMount(node.id, sizing)
+      void host.execute({ type: 'expandNode', nodeId: node.id }).then((response) => {
+        if (!response.ok) takePendingSizing(node.id)
+      })
+    }
+    // Collapsed: the image is not known yet, and the body reports a failure once it is.
+    const sizingUnavailable = body ? body.fullSizeUnavailable : null
     return [
       ...fileActions,
+      {
+        id: 'size-to-image',
+        label: sizingUnavailable ? `Resize to image (${sizingUnavailable})` : 'Resize to image (1:1)',
+        disabled: sizingUnavailable !== null,
+        onSelect: sizeNode('image')
+      },
+      {
+        id: 'size-to-fit',
+        label: sizingUnavailable ? `Resize to fit (${sizingUnavailable})` : 'Resize to fit',
+        disabled: sizingUnavailable !== null,
+        onSelect: sizeNode('fit')
+      },
       {
         id: 'full-size',
         label: fullSizeUnavailable ? `Open full size (${fullSizeUnavailable})` : 'Open full size',

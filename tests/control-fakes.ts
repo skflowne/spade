@@ -208,6 +208,7 @@ export class FakeAgentService implements AgentService {
       provider: 'claude',
       model: 'opus',
       mode: 'default',
+      thinkingOptionId: null,
       title: null,
       status: 'running',
       activity: 'running',
@@ -216,6 +217,7 @@ export class FakeAgentService implements AgentService {
       providerSubagents: [],
       children: [],
       lastError: null,
+      usage: null,
       updatedAt: NOW,
       ...runtime
     })
@@ -250,6 +252,8 @@ export class FakeAgentService implements AgentService {
   async respondToPermission(): Promise<void> {}
   async respondToAgentPermission(): Promise<void> {}
   async setAgentMode(): Promise<void> {}
+  async setAgentModel(): Promise<void> {}
+  async setAgentThinkingOption(): Promise<void> {}
 
   async openProviderSubagent(nodeId: string): Promise<{ nodeId: string }> {
     return { nodeId }

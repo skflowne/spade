@@ -10,7 +10,15 @@ export type PaseoConnection = {
 }
 
 export type AgentModeInfo = { id: string; label: string; description?: string }
-export type AgentModelInfo = { id: string; label: string; isDefault?: boolean }
+export type AgentThinkingOptionInfo = { id: string; label: string; isDefault?: boolean }
+export type AgentModelInfo = {
+  id: string
+  label: string
+  isDefault?: boolean
+  // The reasoning levels this model offers; absent when it offers none.
+  thinkingOptions?: AgentThinkingOptionInfo[]
+  defaultThinkingOptionId?: string
+}
 
 // Paseo's provider discovery state; `loading` until the daemon has probed the provider for a cwd.
 export type AgentProviderStatus = 'ready' | 'loading' | 'error' | 'unavailable'
@@ -77,6 +85,18 @@ export type ChildAgentInfo = {
   children: ChildAgentInfo[]
 }
 
+// Paseo's `AgentUsage`, as the agent last reported it. Providers report different subsets, so every
+// field may be absent. Paseo replaces it on `usage_updated` and merges a turn's usage into it on
+// `turn_completed`.
+export type AgentUsage = {
+  inputTokens?: number
+  cachedInputTokens?: number
+  outputTokens?: number
+  totalCostUsd?: number
+  contextWindowMaxTokens?: number
+  contextWindowUsedTokens?: number
+}
+
 export type AgentResourceState =
   // Read from Paseo since the last (re)connection.
   | 'live'
@@ -94,8 +114,11 @@ export type AgentRuntime = {
   // Paseo's durable parent identity; for a provider-native sub-agent, the agent that launched it.
   parentAgentId: string | null
   provider: string
+  // Null: the provider's default model.
   model: string | null
   mode: string | null
+  // The reasoning level in effect, as Paseo reports it; null for the provider's default or none.
+  thinkingOptionId: string | null
   title: string | null
   status: string
   activity: AgentActivity
@@ -105,6 +128,8 @@ export type AgentRuntime = {
   // Paseo-managed children of this agent (empty for a provider-native sub-agent node).
   children: ChildAgentInfo[]
   lastError: string | null
+  // Paseo's `lastUsage`; null when it reports none, and for a provider-native sub-agent.
+  usage: AgentUsage | null
   updatedAt: string
 }
 

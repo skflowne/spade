@@ -70,6 +70,8 @@ export async function installAgentScript(app: ElectronApplication): Promise<void
         'agents.openProviderSubagent',
         'agents.respondToAgentPermission',
         'agents.setMode',
+        'agents.setModel',
+        'agents.setThinking',
         'agents.expandChild',
         'agents.refreshConnection'
       ]) {
@@ -209,6 +211,7 @@ export function runtimeFor(projectId: string, nodeId: string, overrides: Partial
     provider: 'claude',
     model: 'opus',
     mode: 'default',
+    thinkingOptionId: null,
     title: null,
     status: 'idle',
     activity: 'idle',
@@ -217,6 +220,7 @@ export function runtimeFor(projectId: string, nodeId: string, overrides: Partial
     providerSubagents: [],
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides
   }

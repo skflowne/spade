@@ -244,6 +244,7 @@ test.describe('activity presentation', () => {
       provider: 'claude',
       model: null,
       mode: null,
+      thinkingOptionId: null,
       title,
       status: 'idle',
       activity: 'idle',
@@ -252,6 +253,7 @@ test.describe('activity presentation', () => {
       providerSubagents: [],
       children,
       lastError: null,
+      usage: null,
       updatedAt: '2026-11-21T10:00:00.000Z'
     })
     const agents = agentDirectory(

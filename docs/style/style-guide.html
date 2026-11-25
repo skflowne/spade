@@ -20,8 +20,9 @@
         <a href="#icons"><span>05</span>Icons</a>
         <a href="#controls"><span>06</span>Controls</a>
         <a href="#node"><span>07</span>Entity node</a>
-        <a href="#interaction"><span>08</span>Interaction</a>
-        <a href="#implementation"><span>09</span>Implementation</a>
+        <a href="#conversation"><span>08</span>Conversation</a>
+        <a href="#interaction"><span>09</span>Interaction</a>
+        <a href="#implementation"><span>10</span>Implementation</a>
       </nav>
       <div class="guide-version site-sidebar__footer"><b>Foundation guide</b><span>Selected direction · v0.1</span><a href="../../mockups/index.html">View design mockups</a></div>
     </aside>
@@ -85,7 +86,7 @@
               <div class="type-row meta"><span>Metadata</span><b>ENTITY TYPE · NODE-02</b><code>11 / 15 · 700</code></div>
             </div>
             <div class="rule-list">
-              <div class="rule"><i>01</i><div><b>Minimum size</b><p>Do not use interface text below 11px. Default application text is 13px.</p></div></div>
+              <div class="rule"><i>01</i><div><b>Minimum size</b><p>Do not use interface text below 11px. Default application text is 13px. Conversation content has its own, larger scale (08).</p></div></div>
               <div class="rule"><i>02</i><div><b>Case</b><p>Use sentence case. Uppercase is limited to short metadata with added tracking.</p></div></div>
               <div class="rule"><i>03</i><div><b>Numbers</b><p>Use tabular numerals for counts that update in place.</p></div></div>
             </div>
@@ -163,8 +164,52 @@
           </div>
         </section>
 
+        <section class="guide-section" id="conversation">
+          <div class="section-heading"><span class="section-number">08</span><div><h2>Conversation</h2><p>Agent conversations are read, not scanned. They use their own type scale and two layers: the conversation, and the agent's steps between messages.</p></div></div>
+          <div class="section-body">
+            <div class="subsection"><div class="subsection-header"><h3>Conversation type scale</h3><p>Medium size, readable at 100% canvas zoom. Tokens: <code>--cr-conv-*</code>.</p></div>
+              <div class="type-specimen">
+                <div class="type-row conv-type-h1"><span>Heading</span><b>Findings</b><code>20 · 18 · 16 / 1.3 · 650</code></div>
+                <div class="type-row conv-type-prose"><span>Prose</span><b>Messages from the user and the agent read at a comfortable size, on their own.</b><code>15 / 24 · 400</code></div>
+                <div class="type-row conv-type-code"><span>Code and steps</span><b>npm test -- tokenizer</b><code>13 / 20 · mono</code></div>
+                <div class="type-row conv-type-meta"><span>Metadata</span><b>SHELL · OUTPUT · YOU</b><code>12 / 17 · 700</code></div>
+              </div>
+            </div>
+            <div class="subsection"><div class="subsection-header"><h3>Text size setting</h3><p>Settings → Conversation text size. Applies at once to every conversation.</p></div>
+              <div class="conv-sizes">
+                <div class="conv-size"><b>Small</b><code>× 0.875</code><span>13.1 · 11.4 · 11</span></div>
+                <div class="conv-size conv-size--default"><b>Medium</b><code>× 1 · default</code><span>15 · 13 · 12</span></div>
+                <div class="conv-size"><b>Large</b><code>× 1.125</code><span>16.9 · 14.6 · 13.5</span></div>
+                <div class="conv-size"><b>Extra large</b><code>× 1.25</code><span>18.8 · 16.3 · 15</span></div>
+              </div>
+            </div>
+            <div class="subsection"><div class="subsection-header"><h3>Message and step layers</h3><p>Tool calls, thinking, and task lists between two messages form one group.</p></div>
+              <div class="component-stage">
+                <div class="conv-stage">
+                  <div class="conv-user"><p class="conv-meta">You</p><p>The parser drops trailing comments. Can you find out why?</p></div>
+                  <div class="conv-steps" role="group" aria-label="Agent steps">
+                    <div class="conv-step"><div class="conv-step__head"><i><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"></path></svg></i><span class="conv-step__label">Thinking</span><span class="conv-step__summary conv-step__summary--thinking">The tokenizer probably stops at EOF before flushing.</span></div></div>
+                    <div class="conv-step"><div class="conv-step__head"><i><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"></path></svg></i><span class="conv-step__label">Read</span><span class="conv-step__summary">src/parser/tokenizer.ts</span><span class="badge good">COMPLETED</span></div></div>
+                    <div class="conv-step conv-step--open"><div class="conv-step__head"><i><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"></path></svg></i><span class="conv-step__label">Shell</span><span class="conv-step__summary">npm test -- tokenizer</span><span class="badge good">COMPLETED</span></div>
+                      <div class="conv-step__body"><p class="conv-meta">Output</p><pre class="conv-step__output">✗ keeps a trailing comment
+1 failed, 11 passed</pre></div></div>
+                  </div>
+                  <div class="conv-prose"><p>Found it. <code>tokenize()</code> returns at the end of input, so a comment that ends the file is still in the buffer and never becomes a token.</p></div>
+                </div>
+                <span class="conv-callout conv-callout--message">Message layer · full width</span><span class="conv-callout conv-callout--steps">Step layer · indented group</span>
+              </div>
+            </div>
+            <div class="rule-list">
+              <div class="rule"><i>01</i><div><b>Conversation first</b><p>Messages are the primary layer at full width. The agent's prose sits directly on the node surface; messages from the user or another agent sit in a bubble. Running prose stops at <code>--cr-conv-measure</code> (90ch); code, tables, and diagrams use the full width.</p></div></div>
+              <div class="rule"><i>02</i><div><b>Steps are one quiet group</b><p>Each uninterrupted run of tool calls, thinking, and task lists is one group, indented by <code>--cr-conv-step-indent</code> behind a shared <code>--cr-conv-step-rule</code>, in muted text at the code size with <code>--cr-conv-gap-step</code> between steps. Expanded steps sit on the recessed <code>--cr-conv-step-surface</code>, details indented to the label.</p></div></div>
+              <div class="rule"><i>03</i><div><b>Step headers stay one row</b><p>Chevron, kind label, summary, then trailing metadata and the status badge. The summary truncates first.</p></div></div>
+              <div class="rule"><i>04</i><div><b>Only content scales</b><p>Node chrome, the composer, status badges, and in-block actions keep the compact interface scale. Only conversation content consumes <code>--cr-conv-*</code>, so the text-size setting never changes the canvas layout.</p></div></div>
+            </div>
+          </div>
+        </section>
+
         <section class="guide-section" id="interaction">
-          <div class="section-heading"><span class="section-number">08</span><div><h2>Interaction & access</h2><p>Fast, stable feedback with visible focus and no dependence on color alone.</p></div></div>
+          <div class="section-heading"><span class="section-number">09</span><div><h2>Interaction & access</h2><p>Fast, stable feedback with visible focus and no dependence on color alone.</p></div></div>
           <div class="section-body">
             <div class="subsection do-grid">
               <article class="do-card"><h3>Do</h3><ul><li>Use 120ms feedback and 180ms surface transitions.</li><li>Keep a visible 2px keyboard focus ring.</li><li>Pair semantic color with a label or icon.</li><li>Preserve text selection inside node bodies.</li><li>Respect reduced-motion preferences.</li></ul></article>
@@ -174,7 +219,7 @@
         </section>
 
         <section class="guide-section" id="implementation">
-          <div class="section-heading"><span class="section-number">09</span><div><h2>Implementation contract</h2><p>Central tokens and native interaction states keep shared primitives consistent.</p></div></div>
+          <div class="section-heading"><span class="section-number">10</span><div><h2>Implementation contract</h2><p>Central tokens and native interaction states keep shared primitives consistent.</p></div></div>
           <div class="section-body">
             <pre class="token-block"><code><span class="property">background</span>: <span class="value">var(--cr-ink-850)</span>;
 <span class="property">color</span>: <span class="value">var(--cr-ink-100)</span>;

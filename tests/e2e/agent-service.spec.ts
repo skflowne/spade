@@ -156,6 +156,21 @@ class FakePaseo implements PaseoPort {
     if (agent) this.agents.set(agentId, { ...agent, mode: modeId })
   }
 
+  // Paseo may settle on another id than the one asked for (an alias, the provider's own choice).
+  reportedModel = (modelId: string): string => modelId
+
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    this.require(`setAgentModel ${agentId} ${modelId}`)
+    const agent = this.agents.get(agentId)
+    if (agent) this.agents.set(agentId, { ...agent, model: this.reportedModel(modelId) })
+  }
+
+  async setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void> {
+    this.require(`setAgentThinkingOption ${agentId} ${thinkingOptionId}`)
+    const agent = this.agents.get(agentId)
+    if (agent) this.agents.set(agentId, { ...agent, thinkingOptionId })
+  }
+
   async respondToPermission(agentId: string, requestId: string, behavior: 'allow' | 'deny'): Promise<void> {
     this.require(`respondToPermission ${agentId} ${requestId} ${behavior}`)
     const agent = this.agents.get(agentId)
@@ -201,6 +216,7 @@ function snapshot(id: string, overrides: Partial<PaseoAgentSnapshot> = {}): Pase
     provider: 'claude',
     model: 'claude-haiku-4-5',
     mode: 'default',
+    thinkingOptionId: null,
     status: 'idle',
     archivedAt: null,
     cwd: '/somewhere',
@@ -208,6 +224,7 @@ function snapshot(id: string, overrides: Partial<PaseoAgentSnapshot> = {}): Pase
     updatedAt: OLD,
     pendingPermissions: [],
     lastError: null,
+    usage: null,
     ...overrides
   }
 }
@@ -384,7 +401,7 @@ test('spawns an agent in the project root and keeps the caller prompt unmodified
     // The saved default mode belongs to its provider; another provider gets its own default.
     const second = await session.gateway.execute(
       project.id,
-      { type: 'startTree', node: { ...agentSeed('Review'), config: { provider: 'codex', model: null, mode: null, prompt: 'Review', expansion: { read: true } }, title: 'Reviewer' } },
+      { type: 'startTree', node: { ...agentSeed('Review'), config: { provider: 'codex', model: null, mode: null, prompt: 'Review' }, title: 'Reviewer' } },
       user
     )
     expect(session.paseo.spawns[1]).toEqual({
@@ -398,8 +415,7 @@ test('spawns an agent in the project root and keeps the caller prompt unmodified
     expect(after.nodes.find((candidate) => candidate.id === second.nodeId)).toMatchObject({
       title: 'Reviewer',
       workspaceId: canvas.workspaces[0].id,
-      // The conversation's expansion override survives the adapter's config normalization.
-      config: { provider: 'codex', model: 'provider-default-model', mode: 'provider-default-mode', prompt: 'Review', expansion: { read: true } }
+      config: { provider: 'codex', model: 'provider-default-model', mode: 'provider-default-mode', prompt: 'Review' }
     })
   })
 })
@@ -607,6 +623,73 @@ test('a collapsed descendant waiting on the user surfaces on its nearest expande
     }
     expect((await rejection(session.service.respondToAgentPermission('grandchild', 'perm-9', 'maybe' as never))).code).toBe('invalid-argument')
     expect((await rejection(session.service.setAgentMode('grandchild', ''))).code).toBe('invalid-argument')
+  })
+})
+
+test('the model and thinking of a shown agent change through Paseo, and its runtime shows what Paseo reports', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const nodeId = await spawnRoot(session, project)
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ model: 'claude-haiku-4-5', thinkingOptionId: null })
+
+    paseo.reportedModel = (modelId) => `${modelId}-20251101`
+    await session.service.setAgentModel('spawned-1', 'claude-opus-4-5')
+    await session.service.setAgentThinkingOption('spawned-1', 'high')
+    expect(paseo.calls).toContain('setAgentModel spawned-1 claude-opus-4-5')
+    expect(paseo.calls).toContain('setAgentThinkingOption spawned-1 high')
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ model: 'claude-opus-4-5-20251101', thinkingOptionId: 'high' })
+
+    for (const action of [
+      session.service.setAgentModel('stranger', 'claude-opus-4-5'),
+      session.service.setAgentThinkingOption('stranger', 'high')
+    ]) {
+      expect((await rejection(action)).code).toBe('unknown-agent')
+    }
+    expect((await rejection(session.service.setAgentModel('spawned-1', ' '))).code).toBe('invalid-argument')
+    expect((await rejection(session.service.setAgentThinkingOption('spawned-1', ''))).code).toBe('invalid-argument')
+
+    paseo.drop()
+    expect((await rejection(session.service.setAgentModel('spawned-1', 'claude-sonnet-4-5'))).code).toBe('paseo-unavailable')
+  })
+})
+
+test('a shown agent’s runtime carries the usage Paseo reports, merges a completed turn, and reads it again after reconnects and restarts', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const nodeId = await spawnRoot(session, project)
+    expect(runtimeOf(session, project, nodeId)?.usage).toBeNull()
+
+    const reported = { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.42, contextWindowMaxTokens: 200_000, contextWindowUsedTokens: 48_213 }
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, usage: reported })
+    paseo.updated('spawned-1')
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)?.usage).toEqual(reported)
+
+    // A completed turn's usage is merged into the last one, as Paseo merges it into `lastUsage`.
+    paseo.emit({ type: 'turn-usage', agentId: 'spawned-1', usage: { outputTokens: 4_000, totalCostUsd: 0.5 } })
+    paseo.emit({ type: 'turn-usage', agentId: 'stranger', usage: { outputTokens: 1 } })
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)?.usage).toEqual({ ...reported, outputTokens: 4_000, totalCostUsd: 0.5 })
+    expect(session.events.filter((event) => event.type === 'runtime' && event.runtime.agentId === 'stranger')).toEqual([])
+
+    // Unreachable: the last known usage stays shown.
+    paseo.drop()
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ resourceState: 'stale', usage: { ...reported, outputTokens: 4_000, totalCostUsd: 0.5 } })
+
+    // Reconnected: Paseo's `lastUsage` is read again and is what the runtime shows.
+    const later = { ...reported, outputTokens: 5_000, totalCostUsd: 0.61, contextWindowUsedTokens: 60_000 }
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, usage: later })
+    paseo.connect()
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId)).toMatchObject({ resourceState: 'live', usage: later })
+    await session.stop()
+
+    const restarted = await open(new FakePaseo([...paseo.agents.values()]))
+    expect(runtimeOf(restarted, project, nodeId)).toMatchObject({ resourceState: 'live', usage: later })
   })
 })
 

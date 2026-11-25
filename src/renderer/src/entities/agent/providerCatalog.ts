@@ -7,7 +7,7 @@ export type ProvidersState = {
   providers: readonly AgentProviderInfo[]
 }
 
-// Paseo's provider discovery, read once per connection for every mode selector. Another daemon, or the
+// Paseo's provider discovery, read once per connection for every agent selector. Another daemon, or the
 // same one connected again, may offer other providers, so what was read is read again after either.
 export class ProviderCatalog {
   private state: ProvidersState = { status: 'idle', providers: [] }

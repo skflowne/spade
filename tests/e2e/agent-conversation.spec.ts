@@ -36,9 +36,11 @@ import {
   renderedViewport,
   scratchDirectory,
   selectedProjectId,
-  type Spade,
   openNewNodeDialog,
-  viewControls
+  unobstructedArea,
+  updateSettings,
+  viewControls,
+  type Spade
 } from './ui-harness'
 
 let scratch: string
@@ -133,6 +135,13 @@ test('renders every conversation item kind', async () => {
 
     const panes = log.getByTestId('conversation-pane')
     await expect(panes).toHaveCount(7)
+    // Thinking, the tool calls, and the task list between two messages form one indented secondary group.
+    const steps = log.getByRole('group', { name: 'Agent steps' })
+    await expect(steps).toHaveCount(1)
+    await expect(steps.getByTestId('conversation-pane')).toHaveCount(7)
+    await expect(steps.locator('[data-item-kind="todo"]')).toHaveCount(1)
+    const answerBox = (await log.getByRole('article', { name: 'Agent message' }).boundingBox())!
+    expect((await steps.boundingBox())!.x).toBeGreaterThan(answerBox.x)
     const shell = panes.and(page.locator('[data-tool-kind="shell"]'))
     await expect(shell).toContainText('$ npm test')
     await expect(shell).toContainText('12 passed')
@@ -153,6 +162,68 @@ test('renders every conversation item kind', async () => {
     )
   } finally {
     await session.app.close()
+  }
+})
+
+test('the conversation text size setting resizes every open conversation at once and leaves the chrome alone', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const conversationOf = (agentId: string): ConversationItem[] => [
+      items.user(`${agentId}-u`, 'Run the tests'),
+      items.tool(`${agentId}-s`, { toolKind: 'shell', name: 'Bash', summary: 'npm test', input: 'npm test', output: '12 passed' }),
+      items.assistant(`${agentId}-a`, 'All **12** tests pass.')
+    ]
+    const firstId = await seedAgent(session, 'First')
+    await showAgent(session, firstId, conversationOf('fake-1'))
+    const second = await execute(page, {
+      type: 'startTree',
+      node: {
+        entityType: 'agent',
+        config: { provider: 'claude', model: 'opus', mode: 'default', prompt: 'Start' },
+        title: 'Second',
+        resourceRef: { provider: 'paseo', kind: 'agent', id: 'fake-2' }
+      }
+    })
+    if (!second.ok || !second.nodeId) throw new Error(JSON.stringify(second))
+    await pushRuntime(app, runtimeFor(session.projectId, second.nodeId, { agentId: 'fake-2' }))
+    await setTimeline(app, second.nodeId, { epoch: 'e1', items: conversationOf('fake-2'), olderCursor: null })
+
+    const fontSize = (locator: Locator): Promise<string> => locator.evaluate((element) => getComputedStyle(element).fontSize)
+    const sizes = async (title: string): Promise<Record<string, string>> => {
+      const log = conversation(page, title)
+      return {
+        prose: await fontSize(log.locator('.rich-markdown')),
+        user: await fontSize(log.locator('.agent-message__text')),
+        output: await fontSize(log.locator('.agent-tool__output').first()),
+        label: await fontSize(log.locator('.agent-pane__label')),
+        chrome: await fontSize(nodeHeader(page, title))
+      }
+    }
+    await expect(conversation(page, 'Second').getByText('tests pass')).toBeVisible()
+    // Readable at 100% zoom by default: 15px prose, 13px code, 12px metadata; the chrome keeps its 13px.
+    const medium = { prose: '15px', user: '15px', output: '13px', label: '12px', chrome: '13px' }
+    expect(await sizes('First')).toEqual(medium)
+    expect(await sizes('Second')).toEqual(medium)
+
+    const settings = async (size: string): Promise<void> => {
+      await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Settings' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Settings' })
+      await dialog.getByRole('group', { name: 'Conversation text size' }).getByRole('radio', { name: size, exact: true }).check()
+      await dialog.getByRole('button', { name: 'Save' }).click()
+      await expect(dialog).toBeHidden()
+    }
+    await settings('Extra large')
+    const extraLarge = { prose: '18.75px', user: '18.75px', output: '16.25px', label: '15px', chrome: '13px' }
+    await expect.poll(() => sizes('First')).toEqual(extraLarge)
+    await expect.poll(() => sizes('Second')).toEqual(extraLarge)
+    expect((await appState(page)).settings.conversationTextSize).toBe('x-large')
+
+    // Metadata never drops below the 11px interface minimum.
+    await settings('Small')
+    await expect.poll(() => sizes('First')).toEqual({ prose: '13.125px', user: '13.125px', output: '11.375px', label: '11px', chrome: '13px' })
+  } finally {
+    await app.close()
   }
 })
 
@@ -215,7 +286,7 @@ test('the spawn form lists Paseo providers, explains an unreachable Paseo, and r
   }
 })
 
-test('pane expansion follows the preferences, a per-conversation override, and per-pane toggles', async () => {
+test('pane expansion follows the global preferences and per-pane toggles; a conversation has no expansion of its own', async () => {
   const session = await launchScripted()
   const { page } = session
   try {
@@ -235,35 +306,212 @@ test('pane expansion follows the preferences, a per-conversation override, and p
     await expect(log.getByTestId('html-answer')).toHaveAttribute('data-expanded', 'true')
 
     const body = await activate(page, 'Agent')
-    // Toggling one pane changes neither the conversation's override nor the global default.
+    // The node offers no expansion control of its own: the preferences are global (Settings).
+    await expect(body.getByRole('button', { name: 'Panes' })).toHaveCount(0)
+    // Toggling one pane changes neither the node nor the global default.
     await toggle('toolCall').click()
     await expect(toggle('toolCall')).toHaveAttribute('aria-expanded', 'false')
     await expect(log.getByText('listing')).toBeHidden()
-
-    await body.getByRole('button', { name: 'Panes' }).click()
-    const panes = page.getByRole('dialog', { name: 'Expanded panes' })
-    await panes.getByRole('checkbox', { name: 'File reads' }).check()
-    await expect.poll(async () => (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.config).toMatchObject({
+    expect((await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.config).toEqual({
       provider: 'claude',
-      prompt: 'Start',
-      expansion: { read: true }
+      model: 'opus',
+      mode: 'default',
+      prompt: 'Start'
     })
+    expect((await appState(page)).settings.conversationExpansion).toEqual({ toolCall: true, diff: true, html: true, thinking: true, read: false })
+
+    // Changing the global preferences changes every pane the user has not toggled.
+    const updated = await updateSettings(page, { conversationExpansion: { toolCall: true, diff: true, html: false, thinking: true, read: true } })
+    expect(updated.ok).toBe(true)
     await expect(toggle('read')).toHaveAttribute('aria-expanded', 'true')
-    await panes.getByRole('checkbox', { name: 'HTML answers' }).uncheck()
     await expect(log.getByTestId('html-answer')).toHaveAttribute('data-expanded', 'false')
     await expect(log.locator('iframe')).toHaveCount(0)
     // The pane the user toggled keeps the user's choice.
     await expect(toggle('toolCall')).toHaveAttribute('aria-expanded', 'false')
-    await expect(panes.getByText('this conversation', { exact: true })).toHaveCount(2)
-
-    await panes.getByRole('button', { name: 'Use defaults' }).click()
-    await expect.poll(async () => (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.config).not.toHaveProperty('expansion')
-    await expect(toggle('read')).toHaveAttribute('aria-expanded', 'false')
-    await page.keyboard.press('Escape')
-    await expect(panes).toBeHidden()
-    expect((await appState(page)).settings.conversationExpansion).toEqual({ toolCall: true, diff: true, html: true, thinking: true, read: false })
   } finally {
     await session.app.close()
+  }
+})
+
+test('the settings row under the composer switches model and thinking through Paseo and shows what Paseo reports', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const effort = [
+      { id: 'low', label: 'Low' },
+      { id: 'high', label: 'High', isDefault: true }
+    ]
+    const claude = PROVIDERS[1]
+    await setProviders(app, {
+      providers: [
+        PROVIDERS[0],
+        { ...claude, models: [claude.models[0], { ...claude.models[1], thinkingOptions: effort, defaultThinkingOptionId: 'high' }] }
+      ]
+    })
+    const nodeId = await seedAgent(session)
+    const live = (runtime: Partial<AgentRuntime>): Promise<void> => pushRuntime(app, runtimeFor(session.projectId, nodeId, runtime))
+    await showAgent(session, nodeId, [items.assistant('a1', 'Ready.')], { thinkingOptionId: 'high', cwd: session.projectRoot })
+    const body = await activate(page, 'Agent')
+
+    // No bar above the conversation: provider, model, thinking, and mode sit under the message box.
+    const row = body.getByRole('group', { name: 'Agent settings' })
+    const model = row.getByRole('combobox', { name: 'Model', exact: true })
+    const thinking = row.getByRole('combobox', { name: 'Thinking', exact: true })
+    await expect(row.getByText('Claude', { exact: true })).toHaveAttribute('title', session.projectRoot)
+    await expect(model).toHaveValue('opus')
+    await expect(model.locator('option')).toHaveText(['Sonnet', 'Opus'])
+    await expect(thinking).toHaveValue('high')
+    await expect(thinking.locator('option')).toHaveText(['Low', 'High'])
+    await expect(row.getByRole('combobox', { name: 'Mode', exact: true })).toHaveValue('default')
+    const conversationTop = (await conversation(page, 'Agent').boundingBox())!.y
+    expect(conversationTop - (await body.boundingBox())!.y).toBeLessThan(4)
+    expect((await row.boundingBox())!.y).toBeGreaterThan((await body.getByRole('textbox', { name: 'Message' }).boundingBox())!.y)
+
+    // The switch goes to Paseo; until Paseo reports the new model, the row keeps the one it reported.
+    await model.selectOption('sonnet')
+    await expect.poll(() => agentCalls(app, 'agents.setModel')).toEqual([['fake-1', 'sonnet']])
+    await expect(model).toBeEnabled()
+    await expect(model).toHaveValue('opus')
+    // Paseo reports the model it settled on; a model without thinking options shows no thinking selector.
+    await live({ model: 'sonnet', thinkingOptionId: null })
+    await expect(model).toHaveValue('sonnet')
+    await expect(thinking).toHaveCount(0)
+    // A model Paseo reports but does not list is shown as it is.
+    await live({ model: 'claude-sonnet-4-5-20250929', thinkingOptionId: null })
+    await expect(model).toHaveValue('claude-sonnet-4-5-20250929')
+    await expect(model.locator('option')).toHaveText(['Sonnet', 'Opus', 'claude-sonnet-4-5-20250929'])
+
+    await live({ model: 'opus', thinkingOptionId: 'high' })
+    await thinking.selectOption('low')
+    await expect.poll(() => agentCalls(app, 'agents.setThinking')).toEqual([['fake-1', 'low']])
+    await expect(thinking).toBeEnabled()
+    await expect(thinking).toHaveValue('high')
+    await live({ model: 'opus', thinkingOptionId: 'low' })
+    await expect(thinking).toHaveValue('low')
+
+    // A refused switch says why and leaves what Paseo reported.
+    await setReply(app, 'agents.setModel', { ok: false, error: { code: 'paseo-failed', message: 'Paseo could not change the model: unknown model' } })
+    await model.selectOption('sonnet')
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not change the model to Sonnet' })).toContainText('unknown model')
+    await expect(model).toHaveValue('opus')
+
+    // Nothing can be switched while Paseo is unreachable.
+    await live({ model: 'opus', thinkingOptionId: 'low', resourceState: 'stale' })
+    await expect(model).toBeDisabled()
+    await expect(thinking).toBeDisabled()
+    expect(await agentCalls(app, 'agents.setModel')).toHaveLength(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the settings row shows the agent’s context, output tokens, and cost as Paseo reports them, with context rings and every field on hover', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session)
+    const live = (runtime: Partial<AgentRuntime>): Promise<void> => pushRuntime(app, runtimeFor(session.projectId, nodeId, runtime))
+    await showAgent(session, nodeId, [items.assistant('a1', 'Ready.')])
+    const body = await activate(page, 'Agent')
+    const usage = body.getByRole('group', { name: 'Agent settings' }).getByRole('group', { name: 'Usage' })
+    const fill = (ring: 'window' | 'compact'): Locator => usage.locator(`.agent-usage__ring--${ring} .agent-usage__fill`)
+
+    // Nothing reported yet: the values are blank and the window ring is an empty track.
+    await expect(usage).toHaveText(/^—\s*— out\s*\$—/)
+    await expect(fill('window')).toHaveCount(0)
+
+    await live({
+      usage: { inputTokens: 1_204, cachedInputTokens: 46_100, outputTokens: 3_517, totalCostUsd: 0.4213, contextWindowMaxTokens: 200_000, contextWindowUsedTokens: 150_000 }
+    })
+    await expect(usage).toHaveText(/^150k\/200k\s*4k out\s*\$0\.42/)
+    await expect(usage).toHaveAttribute(
+      'title',
+      [
+        'Context used: 150,000 tokens',
+        'Context window: 200,000 tokens (75% used)',
+        'Auto-compact threshold: unknown for this provider',
+        'Input tokens: 1,204',
+        'Cached input tokens: 46,100',
+        'Output tokens: 3,517',
+        'Cost: $0.4213'
+      ].join('\n')
+    )
+    // Three quarters of the window warns; Claude's auto-compact threshold is not known, so there is no inner ring.
+    await expect(fill('window')).toHaveClass(/agent-usage__fill--warning/)
+    await expect(usage.locator('.agent-usage__ring--compact')).toHaveCount(0)
+
+    // Codex compacts at 244,800 of the 258,400 tokens it reports: 95% of the way, 90% of the window.
+    await live({ provider: 'codex', usage: { contextWindowMaxTokens: 258_400, contextWindowUsedTokens: 232_560 } })
+    await expect(usage).toHaveText(/^233k\/258k\s*— out\s*\$—/)
+    await expect(fill('compact')).toHaveClass(/agent-usage__fill--danger/)
+    await expect(fill('window')).toHaveClass(/agent-usage__fill--warning/)
+    await expect(usage).toHaveAttribute('title', /Auto-compact threshold: 244,800 tokens by default \(95% reached\)/)
+
+    // While Paseo is unreachable the last known usage stays.
+    await live({ provider: 'codex', usage: { contextWindowMaxTokens: 258_400, contextWindowUsedTokens: 232_560 }, resourceState: 'stale' })
+    await expect(usage).toHaveText(/^233k\/258k/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the message box grows upward with its text up to a share of the node, and its top edge resizes it', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session)
+    await showAgent(session, nodeId, [items.assistant('a1', 'Ready.')])
+    const body = await activate(page, 'Agent')
+    const input = body.getByRole('textbox', { name: 'Message' })
+    const row = body.getByRole('group', { name: 'Agent settings' })
+    const box = async (locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> => (await locator.boundingBox())!
+    const empty = await box(input)
+    const rowTop = (await box(row)).y
+
+    await input.fill('one\ntwo\nthree\nfour')
+    await expect.poll(async () => (await box(input)).height).toBeGreaterThan(empty.height + 10)
+    // It grows upward: its bottom edge and the settings row under it stay where they were.
+    const grown = await box(input)
+    expect(Math.abs(grown.y + grown.height - (empty.y + empty.height))).toBeLessThan(2)
+    expect(Math.abs((await box(row)).y - rowTop)).toBeLessThan(2)
+
+    // Up to a large share of the node, then it scrolls.
+    await input.fill(Array.from({ length: 200 }, (_, index) => `line ${index}`).join('\n'))
+    const bodyHeight = (await box(body)).height
+    await expect.poll(async () => (await box(input)).height).toBeGreaterThan(bodyHeight * 0.5)
+    expect((await box(input)).height).toBeLessThanOrEqual(bodyHeight * 0.6 + 1)
+    expect(await input.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+    await expect(conversation(page, 'Agent')).toBeVisible()
+
+    // Dragging the top edge sets the height, also below what the text needs.
+    const grip = body.getByRole('separator', { name: 'Resize the message box' })
+    const capped = await box(input)
+    const edge = await box(grip)
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2 + 120, { steps: 4 })
+    await page.mouse.up()
+    const dragged = await box(input)
+    expect(Math.abs(dragged.height - (capped.height - 120))).toBeLessThan(3)
+    expect(Math.abs(dragged.y + dragged.height - (capped.y + capped.height))).toBeLessThan(2)
+
+    // The keyboard moves the edge too.
+    await grip.focus()
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(async () => (await box(input)).height).toBeLessThan(dragged.height - 5)
+    // The height the user chose survives the body unmounting, whatever the text needs.
+    const chosen = (await box(input)).height
+    await execute(page, { type: 'collapseNode', nodeId })
+    await execute(page, { type: 'expandNode', nodeId })
+    await activate(page, 'Agent')
+    await expect.poll(async () => Math.round((await box(input)).height)).toBe(Math.round(chosen))
+    await input.fill('short')
+    expect(Math.abs((await box(input)).height - chosen)).toBeLessThan(2)
+    // A double click fits the text again.
+    await grip.dblclick()
+    await expect.poll(async () => Math.round((await box(input)).height)).toBe(Math.round(empty.height))
+  } finally {
+    await app.close()
   }
 })
 
@@ -396,6 +644,9 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
           element.scrollTop = 150
         })
     )
+    // Under a fractional canvas zoom the browser snaps the offset to a device pixel, so it may not be exactly 150.
+    const scrolledTo = await log.evaluate((element) => element.scrollTop)
+    expect(scrolledTo).toBeCloseTo(150, 0)
 
     const remembered = async (): Promise<void> => {
       await expect(input).toHaveValue('Half-written thought')
@@ -403,7 +654,7 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
       await expect(log.getByRole('region', { name: 'Pending annotations' })).toContainText('Check this')
       await expect(log.getByText('The very first message')).toBeAttached()
       await expect(log.getByRole('button', { name: 'Load older messages' })).toHaveCount(0)
-      await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(150)
+      await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(scrolledTo)
     }
     await execute(page, { type: 'collapseNode', nodeId })
     await expect(log).toHaveCount(0)
@@ -640,14 +891,14 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     await request.getByRole('button', { name: 'Allow' }).click()
     await expect.poll(() => agentCalls(app, 'agents.respondToAgentPermission')).toEqual([['worker', 'perm-w', 'allow']])
 
-    // Modes are the provider's, by label; the owner's own mode sits on its toolbar.
+    // Modes are the provider's, by label.
     const workerMode = workerRow.getByRole('combobox', { name: 'Mode of Worker' })
     await expect(workerMode).toHaveValue('plan')
     await expect(workerMode.locator('option')).toHaveText(['Default', 'Plan'])
     await workerMode.selectOption('default')
     await expect.poll(() => agentCalls(app, 'agents.setMode')).toEqual([['worker', 'default']])
-    // The owner's own mode stays on its toolbar.
-    const ownMode = body.getByRole('combobox', { name: 'Mode', exact: true })
+    // The owner's own mode is in its settings row.
+    const ownMode = body.getByRole('group', { name: 'Agent settings' }).getByRole('combobox', { name: 'Mode', exact: true })
     await expect(ownMode).toHaveValue('default')
     await ownMode.selectOption('plan')
     await expect.poll(() => agentCalls(app, 'agents.setMode')).toEqual([['worker', 'default'], ['fake-1', 'plan']])
@@ -672,11 +923,18 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     await pushRuntime(app, runtimeFor(session.projectId, expanded.nodeId, { agentId: 'reviewer', parentAgentId: 'fake-1', title: 'Reviewer', mode: 'default' }))
     await showAgent(session, nodeId, [], lead([{ ...worker, children: [helper] }, { ...reviewer, nodeId: expanded.nodeId }]))
     await expect(reviewerRow).toContainText('expanded')
-    await fitAll(page)
+    // The expanded child sits below its owner, so the owner's pane leaves the view once the child is centered.
+    const goToOwner = async (): Promise<void> => {
+      await page.getByRole('combobox', { name: 'Search nodes' }).fill('Lead')
+      await page.keyboard.press('Enter')
+      await expectCenteredInView(page, canvasNode(page, 'Lead'))
+    }
+    await goToOwner()
     await reviewerRow.getByRole('button', { name: 'Go to node' }).click()
     await expectCenteredInView(page, canvasNode(page, 'Reviewer'))
 
     // Closing the pane leaves the owner exactly as it was.
+    await goToOwner()
     await pane.getByRole('button', { name: 'Close the agents pane' }).click()
     await expect(pane).toHaveCount(0)
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -1052,6 +1310,69 @@ test('a live HTML answer submits its message, data, and annotations as the next 
     await draft.press('Escape')
     await expect(nodeBody(page, 'Agent')).toHaveAttribute('data-active', 'false')
     await expect(nodeHeader(page, 'Agent')).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
+test('an agent expanded from the agents pane lands clear of every open drawer and is focused whole', async () => {
+  test.setTimeout(60_000)
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    await setProviders(app, { providers: PROVIDERS })
+    const leadId = await seedAgent(session, 'Lead')
+    const first = childFor('first', { title: 'First' })
+    const second = childFor('second', { title: 'Second' })
+    const delegated = async (child: ChildAgentInfo): Promise<string> => {
+      // What the agent service runs for Expand; placement happens in the main process.
+      const response = await execute(page, {
+        type: 'spawnChild',
+        sourceNodeId: leadId,
+        origin: 'delegated',
+        node: {
+          entityType: 'agent',
+          config: { provider: 'claude', model: 'opus', mode: 'default', prompt: null },
+          title: child.title!,
+          resourceRef: { provider: 'paseo', kind: 'agent', id: child.agentId }
+        }
+      })
+      if (!response.ok || !response.nodeId) throw new Error(JSON.stringify(response))
+      return response.nodeId
+    }
+    const goTo = async (title: string): Promise<void> => {
+      await page.getByRole('combobox', { name: 'Search nodes' }).fill(title)
+      await page.keyboard.press('Enter')
+      await expectCenteredInView(page, canvasNode(page, title))
+    }
+
+    // First is already expanded below Lead, with its own agents pane open.
+    const firstId = await delegated(first)
+    await pushRuntime(app, runtimeFor(session.projectId, firstId, { agentId: 'first', parentAgentId: 'fake-1', title: 'First', children: [childFor('helper')] }))
+    await showAgent(session, leadId, [], { mode: 'default', children: [{ ...first, nodeId: firstId }, second] })
+    await goTo('First')
+    await canvasNode(page, 'First').getByRole('button', { name: /^Agents\s*1$/ }).click()
+    await expect(agentsPane(page, 'First')).toBeVisible()
+
+    await goTo('Lead')
+    await canvasNode(page, 'Lead').getByRole('button', { name: /^Agents\s*2$/ }).click()
+    const secondId = await delegated(second)
+    await setReply(app, 'agents.expandChild', { ok: true, nodeId: secondId })
+    await agentsPane(page, 'Lead').getByRole('listitem', { name: 'Agent Second' }).getByRole('button', { name: 'Expand' }).click()
+
+    // Second's natural slot, beside First, is under First's drawer: it starts past the drawer instead.
+    const positions = new Map((await readCanvas(page)).nodes.map((node) => [node.id, node.position]))
+    expect(positions.get(secondId)).toEqual({ x: positions.get(firstId)!.x + 640 + 6 + 360 + 96, y: positions.get(firstId)!.y })
+    const node = canvasNode(page, 'Second')
+    await expectCenteredInView(page, node)
+    const box = (await node.boundingBox())!
+    const area = await unobstructedArea(page)
+    expect(box.x).toBeGreaterThanOrEqual(area.x)
+    expect(box.y).toBeGreaterThanOrEqual(area.y)
+    expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width)
+    expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height)
+    const drawer = (await agentsPane(page, 'First').boundingBox())!
+    expect(drawer.x + drawer.width).toBeLessThan(box.x)
   } finally {
     await app.close()
   }

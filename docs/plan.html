@@ -534,12 +534,15 @@
 <li>Uses Paseo normalized events rather than scraping terminal ANSI.</li>
 <li>Renders Markdown, code, Mermaid, tool calls, file reads, edits, shell commands, permission prompts and results.</li>
 <li>Tool calls and file reads use expandable panes.</li>
-<li>Supports prompts, interrupt/resume, model display, attention state, and the agent's mode, shown on the node and changed on the running agent. Modes are opaque provider IDs with Paseo's labels.</li>
+<li>Supports prompts, interrupt/resume, attention state, and the agent's model, thinking option, and mode, each shown on the node and changed on the running agent through Paseo; the node shows what Paseo reports afterwards, not what was picked. Models, thinking options, and modes are opaque provider IDs with Paseo's labels. Thinking is offered only when the agent's model has thinking options.</li>
+<li>The node is its conversation, with no bar above it. Under the conversation, the composer grows upward with its text up to a large share of the node and can be resized by dragging its top edge; under the composer, a compact row shows the provider (with the working directory as its tooltip), model, thinking option, and mode, then the agent's usage: context used, output tokens, and cost, always visible, with a double ring (outer: context used of the context window; inner: context used of the auto-compact threshold, where the provider's threshold is known). Hovering shows every usage field with exact numbers.</li>
 <li>Spawn from the UI: the user selects provider, model, mode, and prompt. The working directory is the project root. The mode default comes from a user setting; unattended runs depend on it. An agent the user creates from an agent node is placed next to it, not connected.</li>
 <li>An agent started by another agent, with <code>spade spawn agent</code> or Paseo's own tools, is Paseo's: it runs where Paseo places it, in its caller's directory, with the mode Paseo gives it. SPADE does not control that mode; it shows it and lets the user change it.</li>
 <li>Can spawn child nodes from any message, artifact, or the generic node chrome, using the tree mechanic (§4.6). The agent itself creates nodes through the agent CLI only when the user asks (§4.6).</li>
 <li>Can attach selected connected nodes as bounded context (§9).</li>
 <li>Each node's conversation UI state (draft, shared-context picks, pending annotations, loaded history, scroll position) survives collapse and level-of-detail changes for the renderer's lifetime.</li>
+<li>Conversation text has its own type scale, readable at 100% canvas zoom, and a global text-size setting (small, medium, large, extra large) that resizes every open conversation at once. Canvas chrome keeps its compact size.</li>
+<li>Messages are the primary layer. Tool calls, thinking, and task lists between two messages form one indented, quieter group, so the agent's text reads on its own.</li>
 </ul>
 <h4 id="rich-conversation-artifacts">Rich conversation artifacts</h4>
 <p>The conversation recognizes artifacts in agent and user messages and in tool output, and offers typed actions on each. Every action runs through a main-process command; the renderer never touches the filesystem or the shell.</p>
@@ -581,7 +584,7 @@
 <li><strong>Invariant:</strong> files are only revealed, never launched. Only <code>showItemInFolder</code> is used for files; <code>openPath</code> is used only for directories, so a path in a message can never execute a program.</li>
 </ul>
 <h4 id="conversation-expansion-preferences">Conversation expansion preferences</h4>
-<p>Conversation panels use configurable default expansion by event/content type, with global defaults and an optional per-conversation override.</p>
+<p>Conversation panels use configurable default expansion by event/content type. The preference is global, edited in Settings; a conversation has no expansion setting of its own.</p>
 <pre><code class="language-ts">type ConversationExpansionPreferences = {
   toolCall: boolean;
   diff: boolean;
@@ -603,7 +606,7 @@ const defaultConversationExpansion = {
 <ul>
 <li>An agent node's <code>Agents</code> pane, a drawer on the node's right edge that is closed by default, lists its Paseo children and its provider-native sub-agents. A header toggle counts them; header badges show the permission requests, errors, and unseen finished runs of collapsed descendants and open the pane.</li>
 <li>Each Paseo child row shows status, provider, model, mode, and its last error; its permissions are answered and its mode changed in the row. A collapsed child's own children are listed under it.</li>
-<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8) and centers it; <code>Collapse into owner</code> in the expanded node's menu removes it again.</li>
+<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8), clear of every open drawer, and centers it; <code>Collapse into owner</code> in the expanded node's menu removes it again.</li>
 <li>The agent/sub-agent structure is a view over Paseo and normal nodes and edges, not a second graph model.</li>
 <li>Provider-native sub-agents have no mode in Paseo. Each entry can open its conversation on demand as a <code>delegated</code> child; they are not placed on the canvas by default.</li>
 </ul>
@@ -613,7 +616,8 @@ const defaultConversationExpansion = {
 <li>Default size follows the image's aspect ratio within the legibility bounds in §8; the user can resize.</li>
 <li>Reloads when the file changes on disk. A missing or unreadable file shows an explicit state and keeps the node and its children. A network image outside the project root shows "not loaded" until the user clicks <code>Load</code> (§7.1).</li>
 <li>Decided in B4: each image file SPADE has described is watched by polling that file's status, never its directory, so watching survives editors that replace files and files that disappear and return. At most 256 files are watched; the least recently described stop first.</li>
-<li>Actions: reveal in Explorer, copy path, open full-size, spawn child (tree mechanic).</li>
+<li>Actions: reveal in Explorer, copy path, open full-size, zoom and pan, resize the node to the image or back to fit, spawn child (tree mechanic).</li>
+<li>Decided in SPADE-47: the node and its full-size view zoom the image around the cursor with the wheel or a pinch, pan it by dragging, and offer <code>Fit</code>, <code>1:1</code> (native pixels), and the current zoom. Inside the node this follows the interaction rule (§6) with no modifier key: the wheel zooms the canvas until the user activates the node, and the image after. The node menu resizes the node to the image's native size, limited to 1600×1200 of image area, with the image at 1:1 and panning for the rest, and back to the default fitted size (§8).</li>
 <li>Large images are decoded lazily and downscaled for display; memory use is bounded by the performance strategy (§12).</li>
 </ul>
 <h3 id="7-3-browser">7.3 Web page</h3>
@@ -649,9 +653,9 @@ const defaultConversationExpansion = {
 <li><strong>Legible default sizes.</strong> Each entity declares a default size that is readable at 100% zoom. Initial values, to be tuned during the build: agent conversation 640×720; collapsed agent 320×96; web page 960×640; image scaled to its aspect ratio with its longest side 560 (minimum shortest side 240); containers size to their members.</li>
 <li><strong>Reserved space.</strong> A placed node reserves its presented size plus spacing. Initial spacing: 96 between siblings and 160 between a parent and its children; trees are separated by at least 240.</li>
 <li><strong>Collapsed nodes reserve their expanded footprint.</strong> Expanding a node or branch must never overlap a neighbor.</li>
-<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot in the growth direction is used.</li>
-<li><strong>Trees grow rightward.</strong> A child is placed to the right of its parent. Siblings stack vertically in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them.</li>
-<li><strong>New roots</strong> go in the first free slot below the existing content of the target container, left-aligned.</li>
+<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot further along the row of siblings is used.</li>
+<li><strong>Trees grow downward.</strong> A child is placed below its parent. Siblings line up left to right in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them. A <code>child</code> edge runs from the parent's bottom to the child's top.</li>
+<li><strong>New roots</strong> start beside the existing trees of the target container, to their right, top-aligned.</li>
 <li><strong>User position is authoritative.</strong> Automatic layout never moves a node the user has placed or moved. A later explicit <code>Tidy branch</code> command may re-lay out one branch on request; it is not required for v1.</li>
 <li><strong>Containers fit and keep gutters.</strong> Groups and projects auto-fit their members with padding and preserve the navigation gutters of §6.</li>
 <li><strong>Viewport on spawn.</strong> After a user-initiated spawn, the canvas centers the new node at a readable zoom; it does not fit-all. Nodes created by agents never take over the viewport.</li>
@@ -659,10 +663,12 @@ const defaultConversationExpansion = {
 <h3 id="layout-tuning">Placement as built</h3>
 <p>B2 kept the initial sizes and spacing and settled the cases the rules above left open:</p>
 <ul>
-<li>A first child is top-aligned with its parent. A later sibling starts below the lowest extent of the earlier siblings' subtrees, plus sibling spacing.</li>
-<li>When the natural slot is taken, the new node slides down in the same column to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
-<li>A new root goes 240 below the lowest existing content, left-aligned with the leftmost node.</li>
+<li>A first child is left-aligned with its parent, 160 below it. A later sibling starts right of the rightmost extent of the earlier siblings' subtrees, plus sibling spacing, in the same row.</li>
+<li>When the natural slot is taken, the new node slides right in the same row to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
+<li>A new root goes 240 right of the rightmost existing content, top-aligned with the topmost node.</li>
+<li>An agent created from an agent node starts a new tree beside that node: 240 to its right, top-aligned, sliding right past anything in the way.</li>
 <li>Archived nodes reserve no space.</li>
+<li>An open side drawer reserves its footprint beside its node: 360 wide, 6 past the node's right edge, as tall as the node's expanded footprint and at least 320. Later siblings, nodes sliding along a row, and new roots all keep clear of it, whoever spawns them. Which drawers are open is session-only window state; the renderer reports it to the main process, which passes it to placement.</li>
 <li>A node created from the canvas menu (§12) starts a new tree with its top-left at the right-clicked point. That position is the user's (rule 7): placement does not run for it and does not adjust it, even when it overlaps another node.</li>
 <li>Centering a new node uses the canvas area the overview leaves free (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>

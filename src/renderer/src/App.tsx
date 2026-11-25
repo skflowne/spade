@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import '@xyflow/react/dist/style.css'
+import { DEFAULT_APP_SETTINGS } from '@shared/domain'
 import './app.css'
 import { ProjectCanvas } from './canvas/ProjectCanvas'
 import { EmptyState } from './shell/EmptyState'
@@ -25,6 +26,11 @@ function Shell(): React.JSX.Element {
   const app = useAppState()
   const project = useSelectedProject()
   const startupError = useStoreState((state) => state.startupError)
+  const textSize = app?.settings.conversationTextSize ?? DEFAULT_APP_SETTINGS.conversationTextSize
+  // The conversation type tokens scale from the root element, so every open conversation follows at once.
+  useEffect(() => {
+    document.documentElement.dataset.conversationText = textSize
+  }, [textSize])
   // The sidebar element that shows the open canvas's own section.
   const [canvasSlot, setCanvasSlot] = useState<HTMLElement | null>(null)
   return (

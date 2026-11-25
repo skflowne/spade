@@ -108,6 +108,7 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
         return toCommandFailure(error)
       }
     },
+    'canvas.setOpenDrawers': (nodeIds) => result(async () => gateway.setOpenDrawers(args.ids(nodeIds, 'nodeIds'))),
 
     'agents.listProviders': () => result(async () => ({ providers: await agents.listProviders() })),
     'agents.getRuntimes': (projectId) => envelope(async () => agents.runtimes(project(projectId).id)),
@@ -136,6 +137,12 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
       ),
     'agents.setMode': (agentId, modeId) =>
       result(() => agents.setAgentMode(args.id(agentId, 'agentId'), args.id(modeId, 'modeId'))),
+    'agents.setModel': (agentId, modelId) =>
+      result(() => agents.setAgentModel(args.id(agentId, 'agentId'), args.id(modelId, 'modelId'))),
+    'agents.setThinking': (agentId, thinkingOptionId) =>
+      result(() =>
+        agents.setAgentThinkingOption(args.id(agentId, 'agentId'), args.id(thinkingOptionId, 'thinkingOptionId'))
+      ),
     'agents.expandChild': (ownerNodeId, agentId) =>
       result(() => agents.expandChildAgent(args.id(ownerNodeId, 'ownerNodeId'), args.id(agentId, 'agentId'), USER)),
     'agents.refreshConnection': () => result(async () => ({ connection: await agents.refreshConnection() })),

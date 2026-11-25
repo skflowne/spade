@@ -86,6 +86,8 @@ export type SpadeHostBridge = {
     // Fires after every applied command, whoever issued it.
     onChanged(listener: (canvas: Canvas) => void): () => void
     execute(projectId: string, command: CanvasCommand): Promise<CanvasCommandResponse>
+    // Reports every node whose side drawer is open, so placement keeps new nodes clear of them.
+    setOpenDrawers(nodeIds: string[]): Promise<Result>
   }
   agents: {
     listProviders(): Promise<Result<{ providers: AgentProviderInfo[] }>>
@@ -102,6 +104,9 @@ export type SpadeHostBridge = {
     // Agent-keyed, so they work on a collapsed Paseo child from its owner's list.
     respondToAgentPermission(agentId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     setMode(agentId: string, modeId: string): Promise<Result>
+    // Model and thinking ids are the provider's, as `listProviders` reports them.
+    setModel(agentId: string, modelId: string): Promise<Result>
+    setThinking(agentId: string, thinkingOptionId: string): Promise<Result>
     // Expands a Paseo child into a delegated child node of `ownerNodeId`. Collapsing it back is the
     // `removeNode` canvas command on that node.
     expandChild(ownerNodeId: string, agentId: string): Promise<Result<{ nodeId: string }>>

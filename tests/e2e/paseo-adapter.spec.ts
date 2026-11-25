@@ -153,6 +153,8 @@ class FakeDriver {
   sendAgentMessage = async (...args: unknown[]) => { this.record('sendAgentMessage', ...args); return {} }
   cancelAgent = async (...args: unknown[]) => { this.record('cancelAgent', ...args) }
   setAgentMode = async (...args: unknown[]) => { this.record('setAgentMode', ...args); return null }
+  setAgentModel = async (...args: unknown[]) => { this.record('setAgentModel', ...args) }
+  setAgentThinkingOption = async (...args: unknown[]) => { this.record('setAgentThinkingOption', ...args); return null }
   archiveAgent = async (...args: unknown[]) => { this.record('archiveAgent', ...args); return { archivedAt: '2026-11-21T11:00:00.000Z' } }
   respondToPermission = async (...args: unknown[]) => { this.record('respondToPermission', ...args) }
   fetchAgentTimeline = async (...args: unknown[]) => {
@@ -418,6 +420,17 @@ test('lists providers for a directory after discovery settles', async () => {
         defaultModeId: 'default',
         models: [
           { provider: 'claude', id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true },
+          {
+            provider: 'claude',
+            id: 'claude-opus-4-5',
+            label: 'Opus',
+            description: 'Most capable',
+            thinkingOptions: [
+              { id: 'low', label: 'Low', description: 'Fast' },
+              { id: 'high', label: 'High', isDefault: true }
+            ],
+            defaultThinkingOptionId: 'high'
+          },
           { provider: 'claude', id: 'hidden', label: 'Hidden', isSelectable: false }
         ],
         modes: [{ id: 'default', label: 'Default', description: 'Asks first' }]
@@ -438,7 +451,18 @@ test('lists providers for a directory after discovery settles', async () => {
       available: true,
       status: 'ready',
       error: null,
-      models: [{ id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true }],
+      models: [
+        { id: 'claude-haiku-4-5', label: 'Haiku', isDefault: true },
+        {
+          id: 'claude-opus-4-5',
+          label: 'Opus',
+          thinkingOptions: [
+            { id: 'low', label: 'Low' },
+            { id: 'high', label: 'High', isDefault: true }
+          ],
+          defaultThinkingOptionId: 'high'
+        }
+      ],
       modes: [{ id: 'default', label: 'Default', description: 'Asks first' }],
       defaultModeId: 'default'
     },
@@ -500,19 +524,37 @@ test('refuses to spawn on a provider that is not ready', async () => {
   await adapter.stop()
 })
 
-test('reads one agent exactly, with mode, archival, bounded permissions, and last error', async () => {
+test('reads one agent exactly, with mode, thinking, archival, bounded permissions, last error, and usage', async () => {
   const driver = new FakeDriver()
   driver.agents.set('agent-1', agentRecord('agent-1', {
     labels: { 'paseo.parent-agent-id': ' parent-1 ' },
     currentModeId: 'acceptEdits',
+    // The option in effect wins over the one asked for.
+    thinkingOptionId: null,
+    effectiveThinkingOptionId: 'medium',
     status: 'error',
     lastError: 'Provider crashed',
+    lastUsage: {
+      inputTokens: 1_204,
+      cachedInputTokens: 46_100,
+      outputTokens: 3_517,
+      totalCostUsd: 0.4213,
+      contextWindowMaxTokens: 200_000,
+      contextWindowUsedTokens: 48_213
+    },
     pendingPermissions: [
       { id: 'perm-1', provider: 'claude', name: 'Bash', kind: 'tool', title: 'Run a command', detail: { type: 'shell', command: 'rm -rf build' } },
       { id: 'perm-2', provider: 'claude', name: 'Write', kind: 'tool', input: { content: 'x'.repeat(AGENT_PERMISSION_DETAIL_LIMIT * 2) } }
     ]
   }))
-  driver.agents.set('agent-2', agentRecord('agent-2', { status: 'idle', archivedAt: '2026-11-21T11:00:00.000Z' }))
+  driver.agents.set('agent-2', agentRecord('agent-2', {
+    status: 'idle',
+    archivedAt: '2026-11-21T11:00:00.000Z',
+    // Only usable counts are kept.
+    lastUsage: { outputTokens: -1, totalCostUsd: Number.NaN, contextWindowUsedTokens: 12_000 }
+  }))
+  // A daemon that reports only the option asked for.
+  driver.agents.set('agent-3', agentRecord('agent-3', { thinkingOptionId: 'low' }))
   const { adapter } = await connectedAdapter(driver)
 
   const agent = await adapter.getAgent('agent-1')
@@ -526,11 +568,20 @@ test('reads one agent exactly, with mode, archival, bounded permissions, and las
     provider: 'claude',
     model: 'claude-haiku-4-5',
     mode: 'acceptEdits',
+    thinkingOptionId: 'medium',
     status: 'error',
     archivedAt: null,
     cwd: '/work/project',
     updatedAt: LONG_AGO,
-    lastError: 'Provider crashed'
+    lastError: 'Provider crashed',
+    usage: {
+      inputTokens: 1_204,
+      cachedInputTokens: 46_100,
+      outputTokens: 3_517,
+      totalCostUsd: 0.4213,
+      contextWindowMaxTokens: 200_000,
+      contextWindowUsedTokens: 48_213
+    }
   })
   expect(agent!.pendingPermissions[0]).toEqual({
     id: 'perm-1',
@@ -541,7 +592,10 @@ test('reads one agent exactly, with mode, archival, bounded permissions, and las
     detail: 'rm -rf build'
   })
   expect(agent!.pendingPermissions[1].detail!.length).toBeLessThanOrEqual(AGENT_PERMISSION_DETAIL_LIMIT)
-  expect(archived).toMatchObject({ status: 'archived', archivedAt: '2026-11-21T11:00:00.000Z' })
+  expect(archived).toMatchObject({ status: 'archived', archivedAt: '2026-11-21T11:00:00.000Z', thinkingOptionId: null })
+  expect(archived!.usage).toEqual({ contextWindowUsedTokens: 12_000 })
+  // An agent that has reported no usage yet.
+  expect(await adapter.getAgent('agent-3')).toMatchObject({ thinkingOptionId: 'low', usage: null })
   expect(await adapter.getAgent('missing')).toBeNull()
   await adapter.stop()
 })
@@ -576,12 +630,14 @@ test('lists managed children only by their durable parent label, across pages an
   await adapter.stop()
 })
 
-test('prompts, interrupts, changes the mode, answers permissions, and archives through the daemon', async () => {
+test('prompts, interrupts, changes the mode, model and thinking, answers permissions, and archives through the daemon', async () => {
   const { adapter, driver } = await connectedAdapter()
 
   await adapter.sendPrompt('agent-1', 'Continue.')
   await adapter.interrupt('agent-1')
   await adapter.setAgentMode('agent-1', 'acceptEdits')
+  await adapter.setAgentModel('agent-1', 'claude-sonnet-4-5')
+  await adapter.setAgentThinkingOption('agent-1', 'high')
   await adapter.respondToPermission('agent-1', 'perm-1', 'allow')
   await adapter.respondToPermission('agent-1', 'perm-2', 'deny')
   const archivedAt = await adapter.archiveAgent('agent-1')
@@ -589,6 +645,8 @@ test('prompts, interrupts, changes the mode, answers permissions, and archives t
   expect(driver.callsOf('sendAgentMessage')).toEqual([['agent-1', 'Continue.']])
   expect(driver.callsOf('cancelAgent')).toEqual([['agent-1']])
   expect(driver.callsOf('setAgentMode')).toEqual([['agent-1', 'acceptEdits']])
+  expect(driver.callsOf('setAgentModel')).toEqual([['agent-1', 'claude-sonnet-4-5']])
+  expect(driver.callsOf('setAgentThinkingOption')).toEqual([['agent-1', 'high']])
   expect(driver.callsOf('respondToPermission')).toEqual([
     ['agent-1', 'perm-1', { behavior: 'allow' }],
     ['agent-1', 'perm-2', { behavior: 'deny', message: 'Denied in SPADE.' }]
@@ -764,10 +822,14 @@ test('reports which agent changed and how', async () => {
 
   driver.deliver('agent_update', { kind: 'upsert', agent: agentRecord('old-agent') })
   driver.deliver('agent_update', { kind: 'upsert', agent: agentRecord('new-agent', { createdAt: new Date(Date.now() + 1000).toISOString(), labels: { 'paseo.parent-agent-id': 'old-agent' } }) })
-  driver.deliver('agent_update', { kind: 'upsert', agent: agentRecord('new-agent', { createdAt: new Date(Date.now() + 1000).toISOString(), status: 'running' }) })
+  // Paseo reports usage updates during a turn as agent updates carrying `lastUsage`.
+  driver.deliver('agent_update', { kind: 'upsert', agent: agentRecord('new-agent', { createdAt: new Date(Date.now() + 1000).toISOString(), status: 'running', lastUsage: { contextWindowUsedTokens: 5_000, contextWindowMaxTokens: 200_000 } }) })
   driver.deliver('agent_update', { kind: 'remove', agentId: 'old-agent' })
   driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'timeline', provider: 'claude', item: { type: 'reasoning', text: 'x' } }, timestamp: LONG_AGO, seq: 4, epoch: 'e' })
   driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_started', provider: 'claude' }, timestamp: LONG_AGO })
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_completed', provider: 'claude', usage: { outputTokens: 900, totalCostUsd: 0.25 } }, timestamp: LONG_AGO })
+  // A turn that reported no usage leaves the last one as it is.
+  driver.deliver('agent_stream', { agentId: 'old-agent', event: { type: 'turn_completed', provider: 'claude' }, timestamp: LONG_AGO })
   driver.deliver('agent.timeline.replacement', { agentId: 'old-agent', epoch: 'e2' })
   driver.deliver('agent_permission_request', { agentId: 'old-agent', request: { id: 'p', provider: 'claude', name: 'Bash', kind: 'tool' } })
   driver.deliver('agent_permission_resolved', { agentId: 'old-agent', requestId: 'p', resolution: { behavior: 'allow' } })
@@ -776,14 +838,15 @@ test('reports which agent changed and how', async () => {
   driver.deliver('agent.provider_subagents.update', { kind: 'remove', parentAgentId: 'old-agent', subagentId: 'sub-1' })
 
   expect(changes().map((event) => {
-    if (event.type === 'agent-updated') return [event.type, event.agentId, event.created, event.agent.parentAgentId, event.agent.status]
+    if (event.type === 'agent-updated') return [event.type, event.agentId, event.created, event.agent.parentAgentId, event.agent.status, event.agent.usage]
     return [event.type, ...Object.values(event).slice(1)]
   })).toEqual([
-    ['agent-updated', 'old-agent', false, null, 'idle'],
-    ['agent-updated', 'new-agent', true, 'old-agent', 'idle'],
-    ['agent-updated', 'new-agent', false, null, 'running'],
+    ['agent-updated', 'old-agent', false, null, 'idle', null],
+    ['agent-updated', 'new-agent', true, 'old-agent', 'idle', null],
+    ['agent-updated', 'new-agent', false, null, 'running', { contextWindowUsedTokens: 5_000, contextWindowMaxTokens: 200_000 }],
     ['agent-removed', 'old-agent'],
     ['timeline', 'old-agent', false],
+    ['turn-usage', 'old-agent', { outputTokens: 900, totalCostUsd: 0.25 }],
     ['timeline', 'old-agent', true],
     ['permissions', 'old-agent'],
     ['permissions', 'old-agent'],
@@ -794,7 +857,7 @@ test('reports which agent changed and how', async () => {
 
   await adapter.stop()
   driver.deliver('agent_update', { kind: 'remove', agentId: 'new-agent' })
-  expect(changes()).toHaveLength(11)
+  expect(changes()).toHaveLength(12)
 })
 
 test('observes exactly the requested timelines and replaces the set when it changes', async () => {

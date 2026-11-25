@@ -1,4 +1,4 @@
-import type { AgentModeInfo, ChildAgentInfo } from '../../../../shared/agents'
+import type { ChildAgentInfo } from '../../../../shared/agents'
 
 // Paseo children as their owner's node lists them. Kept free of renderer imports so it is testable alone.
 
@@ -57,9 +57,4 @@ export function runTransitions(
 
 export function childTitle(child: Pick<ChildAgentInfo, 'title' | 'agentId'>): string {
   return child.title ?? `Agent ${child.agentId}`
-}
-
-// Modes are opaque provider ids; the provider's label when it lists the mode.
-export function modeLabel(modeId: string, modes: readonly AgentModeInfo[] | null): string {
-  return modes?.find((mode) => mode.id === modeId)?.label ?? modeId
 }

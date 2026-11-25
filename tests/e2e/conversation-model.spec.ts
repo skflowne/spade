@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test'
 import type { ConversationItem } from '../../src/shared/agents'
 import type { Artifact } from '../../src/shared/artifacts'
 import { agentEntity } from '../../src/shared/builtinEntities'
-import type { ConversationExpansionPreferences } from '../../src/shared/domain'
 import type { PathInfo } from '../../src/shared/ipc'
 import { decodeImageDataUrl, presentArtifact } from '../../src/renderer/src/entities/agent/artifactActions'
-import { effectiveExpansion, paneKindOf, withOverride } from '../../src/renderer/src/entities/agent/expansion'
+import { paneKindOf } from '../../src/renderer/src/entities/agent/expansion'
 import { splitMessage } from '../../src/renderer/src/entities/agent/messageSegments'
+import { conversationRows } from '../../src/renderer/src/entities/agent/conversationRows'
 import { NEGATIVE_RECHECK_MS, PathChecks, type PathCheck } from '../../src/renderer/src/entities/agent/pathChecks'
 import { agentStatusOf, lastAssistantExcerpt } from '../../src/renderer/src/entities/agent/status'
 import { AnnotationStore } from '../../src/renderer/src/entities/agent/annotations'
@@ -18,14 +18,12 @@ import {
 } from '../../src/renderer/src/entities/agent/conversationState'
 import { createAnswerSubmitter, formatSubmission } from '../../src/renderer/src/entities/agent/submission'
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
-import type { AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
-import {
-  childAttention,
-  collapsedDescendants,
-  modeLabel,
-  runTransitions
-} from '../../src/renderer/src/entities/agent/children'
+import type { AgentProviderInfo, AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
+import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
+import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
+import { autoCompactThreshold, contextUsage, ringTone, usageDetails } from '../../src/renderer/src/entities/agent/contextUsage'
+import { formatCost, formatCostExact, formatShare, formatTokens, formatTokensExact } from '../../src/shared/usageFormat'
 
 const at = '2026-01-01T00:00:00.000Z'
 
@@ -116,13 +114,6 @@ test.describe('timeline merging', () => {
 })
 
 test.describe('conversation expansion', () => {
-  const global: ConversationExpansionPreferences = { toolCall: true, diff: true, html: true, thinking: false, read: false }
-
-  test('the per-conversation override wins over the global preference key by key', () => {
-    expect(effectiveExpansion(global, undefined)).toEqual(global)
-    expect(effectiveExpansion(global, { read: true, toolCall: false })).toEqual({ ...global, read: true, toolCall: false })
-  })
-
   test('each pane takes its type from the item', () => {
     expect(paneKindOf(tool('r', 'read'))).toBe('read')
     expect(paneKindOf(tool('e', 'edit', '@@ -1 +1 @@\n-a\n+b'))).toBe('diff')
@@ -132,18 +123,9 @@ test.describe('conversation expansion', () => {
     expect(paneKindOf(message('m', 'hi'))).toBeNull()
   })
 
-  test('an override equal to the global value is dropped so it keeps following the global value', () => {
-    expect(withOverride(undefined, 'read', true, global)).toEqual({ read: true })
-    expect(withOverride({ read: true }, 'read', false, global)).toBeUndefined()
-    expect(withOverride({ read: true }, 'thinking', true, global)).toEqual({ read: true, thinking: true })
-  })
-
-  test('the agent config keeps a valid override and rejects an invalid one', () => {
+  test('an agent config carries no expansion of its own: the global preference decides', () => {
     const base = { provider: 'claude', model: null, mode: null, prompt: null }
-    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual({ ...base, expansion: { read: true } })
-    expect(agentEntity.parseConfig({ ...base, expansion: {} })).toEqual(base)
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { read: 'yes' } })).toThrow('expansion.read')
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { everything: true } })).toThrow('expansion.everything')
+    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual(base)
   })
 })
 
@@ -505,6 +487,7 @@ test.describe('agent status', () => {
     provider: 'claude',
     model: 'opus',
     mode: 'plan',
+    thinkingOptionId: null,
     title: null,
     status: 'running',
     activity: 'running',
@@ -513,6 +496,7 @@ test.describe('agent status', () => {
     providerSubagents: [],
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: at,
     ...overrides
   })
@@ -537,6 +521,119 @@ test.describe('agent status', () => {
     expect(lastAssistantExcerpt(items, 100)).toBe('Second line')
     expect(lastAssistantExcerpt([message('a', 'x'.repeat(20))], 10)).toBe(`${'x'.repeat(9)}…`)
     expect(lastAssistantExcerpt([tool('t', 'shell')], 10)).toBeNull()
+  })
+})
+
+test.describe('agent settings', () => {
+  const effort = [
+    { id: 'low', label: 'Low' },
+    { id: 'high', label: 'High', isDefault: true }
+  ]
+  const claude: AgentProviderInfo = {
+    id: 'claude',
+    label: 'Claude',
+    available: true,
+    status: 'ready',
+    error: null,
+    models: [
+      { id: 'haiku', label: 'Haiku' },
+      { id: 'opus', label: 'Opus', isDefault: true, thinkingOptions: effort, defaultThinkingOptionId: 'high' },
+      { id: 'sonnet', label: 'Sonnet', thinkingOptions: [] }
+    ],
+    modes: [],
+    defaultModeId: null
+  }
+
+  test('the agent runs the model Paseo reports, or the provider default when it reports none', () => {
+    expect(currentModel(claude, 'haiku')?.label).toBe('Haiku')
+    expect(currentModel(claude, null)?.label).toBe('Opus')
+    expect(currentModel(claude, 'unlisted')).toBeNull()
+    expect(currentModel(null, 'opus')).toBeNull()
+    expect(currentModel({ ...claude, models: [{ id: 'haiku', label: 'Haiku' }] }, null)).toBeNull()
+  })
+
+  test('thinking is offered only by a model with thinking options', () => {
+    expect(thinkingChoices(claude, 'opus')).toEqual(effort)
+    expect(thinkingChoices(claude, null)).toEqual(effort)
+    expect(thinkingChoices(claude, 'haiku')).toBeNull()
+    expect(thinkingChoices(claude, 'sonnet')).toBeNull()
+    expect(thinkingChoices(claude, 'unlisted')).toBeNull()
+    expect(thinkingChoices(null, 'opus')).toBeNull()
+  })
+})
+
+test.describe('agent usage', () => {
+  test('tokens and cost read compact like Paseo’s meter, and exact for the details', () => {
+    expect([999, 1_499, 48_213, 200_000, 1_000_000, 2_600_000].map(formatTokens)).toEqual(['999', '1k', '48k', '200k', '1m', '3m'])
+    expect(formatTokensExact(1_048_213)).toBe('1,048,213')
+    expect([0, 0.004213, 0.4213, 12.5].map(formatCost)).toEqual(['$0.00', '$0.0042', '$0.42', '$12.50'])
+    expect(formatCostExact(0.421337)).toBe('$0.421337')
+    expect(formatCostExact(3)).toBe('$3.00')
+    expect(formatShare(0.2411)).toBe('24%')
+  })
+
+  test('the outer ring is the share of the context window used', () => {
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000, contextWindowMaxTokens: 200_000 })).toMatchObject({
+      usedTokens: 50_000,
+      windowTokens: 200_000,
+      windowShare: 0.25
+    })
+    // Either count missing: no share.
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000 })).toMatchObject({ usedTokens: 50_000, windowTokens: null, windowShare: null })
+    expect(contextUsage('claude', { outputTokens: 10 })).toMatchObject({ usedTokens: null, windowShare: null })
+    expect(contextUsage('claude', null)).toEqual({ usedTokens: null, windowTokens: null, windowShare: null, compactTokens: null, compactShare: null })
+  })
+
+  test('the inner ring is the share of the auto-compact threshold, only for providers that document their default', () => {
+    // Codex compacts at 90% of the model's window and reports 95% of it as the window: 272,000 → 258,400 → 244,800.
+    expect(autoCompactThreshold('codex', 258_400)).toBe(244_800)
+    // Pi keeps 16,384 tokens in reserve.
+    expect(autoCompactThreshold('pi', 200_000)).toBe(183_616)
+    for (const provider of ['claude', 'opencode', 'copilot', 'cursor', 'omp', 'antigravity', 'unknown']) {
+      expect(autoCompactThreshold(provider, 200_000), provider).toBeNull()
+    }
+    expect(contextUsage('codex', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: 244_800,
+      compactShare: 0.5
+    })
+    expect(contextUsage('claude', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: null,
+      compactShare: null
+    })
+  })
+
+  test('a ring warns from 70% and turns critical above 90%', () => {
+    expect([0, 0.69, 0.7, 0.9, 0.91, 1.2].map(ringTone)).toEqual(['normal', 'normal', 'warning', 'warning', 'danger', 'danger'])
+  })
+
+  test('the details list every usage field exactly, and say which ones Paseo did not report', () => {
+    expect(
+      usageDetails('pi', {
+        inputTokens: 1_204,
+        cachedInputTokens: 46_100,
+        outputTokens: 3_517,
+        totalCostUsd: 0.421337,
+        contextWindowMaxTokens: 200_000,
+        contextWindowUsedTokens: 91_808
+      })
+    ).toEqual([
+      'Context used: 91,808 tokens',
+      'Context window: 200,000 tokens (46% used)',
+      'Auto-compact threshold: 183,616 tokens by default (50% reached)',
+      'Input tokens: 1,204',
+      'Cached input tokens: 46,100',
+      'Output tokens: 3,517',
+      'Cost: $0.421337'
+    ])
+    expect(usageDetails('claude', { contextWindowUsedTokens: 5_000 })).toEqual([
+      'Context used: 5,000 tokens',
+      'Context window: not reported',
+      'Auto-compact threshold: unknown for this provider',
+      'Input tokens: not reported',
+      'Cached input tokens: not reported',
+      'Output tokens: not reported',
+      'Cost: not reported'
+    ])
   })
 })
 
@@ -595,9 +692,13 @@ test.describe('Paseo children on their owner', () => {
 
   test('a mode shows its provider label, or its id when the provider does not list it', () => {
     const modes = [{ id: 'default', label: 'Always ask' }, { id: 'plan', label: 'Plan' }]
-    expect(modeLabel('plan', modes)).toBe('Plan')
-    expect(modeLabel('bypass', modes)).toBe('bypass')
-    expect(modeLabel('plan', null)).toBe('plan')
+    expect(choiceLabel('plan', modes)).toBe('Plan')
+    expect(choiceLabel('bypass', modes)).toBe('bypass')
+    expect(choiceLabel('plan', null)).toBe('plan')
+    // A reported value the provider does not list is still offered, so the selector shows it.
+    expect(choicesFor('bypass', modes)).toEqual([...modes, { id: 'bypass', label: 'bypass' }])
+    expect(choicesFor('plan', modes)).toEqual(modes)
+    expect(choicesFor(null, modes)).toEqual(modes)
   })
 
   test('provider modes are read once per connection and read again after a daemon switch or a reconnection', async () => {
@@ -673,5 +774,39 @@ test.describe('remembered conversation state', () => {
     expect(remainingDraft('Hello\nand more typed meanwhile', 'Hello')).toBe('and more typed meanwhile')
     expect(remainingDraft('Replaced meanwhile', 'Hello')).toBe('Replaced meanwhile')
     expect(remainingDraft('', 'Hello')).toBe('')
+  })
+})
+
+test.describe('conversation layers', () => {
+  const thinking = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text: id })
+  const todo = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: [] })
+  const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null })
+  const error = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'error', message: id })
+  const shape = (items: ConversationItem[]) =>
+    conversationRows(items).map((row) => (row.kind === 'item' ? row.item.id : { steps: row.id, items: row.items.map((item) => item.id) }))
+
+  test('each uninterrupted run of tool calls, thinking, and task lists is one group keyed by its first step', () => {
+    expect(
+      shape([user('u1'), thinking('t1'), tool('r1', 'read'), todo('d1'), tool('s1', 'shell'), message('a1', 'Found it'), tool('e1', 'edit'), message('a2', 'Done')])
+    ).toEqual(['u1', { steps: 't1', items: ['t1', 'r1', 'd1', 's1'] }, 'a1', { steps: 'e1', items: ['e1'] }, 'a2'])
+  })
+
+  test('messages, errors, and notices stay in the conversation layer and split the runs around them', () => {
+    expect(shape([tool('r1', 'read'), error('x1'), tool('r2', 'read'), { id: 'n1', timestamp: at, kind: 'notice', text: 'n' }, tool('r3', 'read')])).toEqual([
+      { steps: 'r1', items: ['r1'] },
+      'x1',
+      { steps: 'r2', items: ['r2'] },
+      'n1',
+      { steps: 'r3', items: ['r3'] }
+    ])
+    expect(shape([user('u1'), message('a1', 'A')])).toEqual(['u1', 'a1'])
+    expect(shape([])).toEqual([])
+  })
+
+  test('a run that grows at the end keeps its key, so its rendered group is kept', () => {
+    const before = conversationRows([user('u1'), tool('r1', 'read')])
+    const after = conversationRows([user('u1'), tool('r1', 'read'), tool('s1', 'shell')])
+    expect(before[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+    expect(after[1]).toMatchObject({ kind: 'steps', id: 'r1' })
   })
 })

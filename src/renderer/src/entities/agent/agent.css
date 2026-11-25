@@ -13,48 +13,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-}
-
-.agent-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--cr-space-4);
-  min-height: 32px;
-  padding: var(--cr-space-2) var(--cr-space-4) var(--cr-space-2) var(--cr-space-6);
-  border-bottom: var(--cr-border);
-}
-
-.agent-toolbar__identity {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-toolbar__button {
-  min-height: 24px;
-  padding: 0 var(--cr-space-4);
-  border: 1px solid transparent;
-  border-radius: var(--cr-radius-compact);
-  background: transparent;
-  color: var(--muted);
-  font: 650 var(--cr-text-xs) var(--font);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.agent-toolbar__button:hover,
-.agent-toolbar__button[aria-expanded='true'] {
-  border-color: var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-.agent-toolbar__button--set {
-  color: var(--accent);
+  /* The composer's height bounds are shares of the body (cqh units). */
+  container-type: size;
 }
 
 .agent-banner {
@@ -80,20 +40,24 @@
   color: var(--danger);
 }
 
-/* --- Conversation --- */
+/* --- Conversation ---
+   Conversation content uses the conversation type scale (--cr-conv-*), which follows the text-size setting;
+   the node chrome around it keeps the compact interface scale. */
 
 .agent-conversation {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  font-size: var(--cr-conv-text-prose);
+  line-height: var(--cr-conv-leading-prose);
 }
 
 .agent-conversation__content {
   display: flex;
   flex-direction: column;
-  gap: var(--cr-space-5);
-  padding: var(--cr-space-6);
+  gap: var(--cr-conv-gap-message);
+  padding: var(--cr-space-6) var(--cr-space-7);
 }
 
 .agent-conversation__older {
@@ -110,27 +74,23 @@
   min-width: 0;
 }
 
-.agent-item__label {
+.agent-item__label,
+.agent-message__author {
   margin: 0 0 var(--cr-space-2);
   color: var(--muted);
-  font: 700 var(--cr-text-xs) var(--mono);
+  font: 700 var(--cr-conv-text-meta) / 1.4 var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-.agent-message__author {
-  margin-bottom: var(--cr-space-2);
-  color: var(--muted);
-  font: 700 var(--cr-text-xs) var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
+/* Messages: the primary layer. The agent's prose runs at full width on the node surface; messages from the
+   user or from another agent sit in a bubble. */
 
 .agent-message--user,
 .agent-message--agent {
   align-self: flex-end;
   max-width: 88%;
-  padding: var(--cr-space-4) var(--cr-space-5);
+  padding: var(--cr-space-5) var(--cr-space-6);
   border: var(--cr-border);
   border-radius: var(--cr-radius-panel);
   background: var(--panel-2);
@@ -144,6 +104,7 @@
 }
 
 .agent-message__text {
+  max-width: var(--cr-conv-measure);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -155,12 +116,12 @@
 }
 
 .agent-pending-block {
-  margin: var(--cr-space-4) 0;
+  margin: var(--cr-conv-space-block) 0;
   padding: var(--cr-space-5);
   border: 1px dashed var(--line);
   border-radius: var(--cr-radius-control);
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
 }
 
 .agent-error {
@@ -179,13 +140,33 @@
 
 .agent-notice {
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
   text-align: center;
+}
+
+/* --- Agent steps ---
+   Tool calls, thinking, and task lists between two messages: the secondary layer. Each uninterrupted run is
+   one indented group behind a shared rule, with quieter text and a tighter rhythm than the messages. */
+
+.agent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-conv-gap-step);
+  margin-left: var(--cr-conv-step-indent);
+  padding-left: var(--cr-space-3);
+  border-left: var(--cr-conv-step-rule);
+  color: var(--muted);
+  font-size: var(--cr-conv-text-code);
+  line-height: var(--cr-conv-leading-code);
+}
+
+.agent-todo {
+  padding: var(--cr-space-2) var(--cr-space-3);
 }
 
 .agent-todo ul {
   display: grid;
-  gap: var(--cr-space-2);
+  gap: var(--cr-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -195,6 +176,7 @@
   display: flex;
   gap: var(--cr-space-4);
   align-items: baseline;
+  color: var(--text);
 }
 
 .agent-todo input {
@@ -207,20 +189,22 @@
   text-decoration: line-through;
 }
 
-/* --- Expandable panes (tool calls, thinking) --- */
+/* Expandable panes (tool calls, thinking): a quiet row; expanded, a recessed surface holding the details. */
 
 .agent-pane {
-  border: var(--cr-border);
   border-radius: var(--cr-radius-control);
-  background: var(--panel);
+}
+
+.agent-pane--expanded {
+  background: var(--cr-conv-step-surface);
 }
 
 .agent-pane__header {
   display: flex;
   align-items: center;
   gap: var(--cr-space-3);
-  min-height: 30px;
-  padding-right: var(--cr-space-3);
+  min-height: 28px;
+  padding-right: var(--cr-space-2);
 }
 
 .agent-pane__toggle,
@@ -230,11 +214,13 @@
   align-items: center;
   gap: var(--cr-space-3);
   min-width: 0;
-  min-height: 30px;
-  padding: 0 var(--cr-space-4);
+  min-height: 28px;
+  padding: 0 var(--cr-space-3);
   border: 0;
   border-radius: var(--cr-radius-control);
   background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -254,7 +240,7 @@
 .agent-pane__label {
   flex: none;
   color: var(--muted);
-  font: 700 var(--cr-text-xs) var(--mono);
+  font: 700 var(--cr-conv-text-meta) var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -263,17 +249,29 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--text);
-  font-size: var(--cr-text-sm);
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-pane__summary .mono {
+  font-size: inherit;
+}
+
+.agent-pane__toggle:hover .agent-pane__summary,
+.agent-pane--expanded .agent-pane__summary {
+  color: var(--text);
+}
+
+.agent-pane[data-pane-kind='thinking'] .agent-pane__summary {
+  font-style: italic;
 }
 
 .agent-pane__path {
   flex: none;
   max-width: 40%;
   overflow: hidden;
-  font-size: var(--cr-text-xs);
+  font-size: var(--cr-conv-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -282,19 +280,15 @@
   min-height: 24px;
 }
 
+/* Indented to the label, past the chevron. */
 .agent-pane__body {
   display: grid;
   gap: var(--cr-space-4);
-  padding: var(--cr-space-4) var(--cr-space-5) var(--cr-space-5);
-  border-top: var(--cr-border);
+  padding: var(--cr-space-2) var(--cr-space-4) var(--cr-space-4) calc(var(--cr-space-3) * 2 + 12px);
 }
 
 .agent-pane__body .rich-block {
   margin: 0;
-}
-
-.agent-pane[data-pane-kind='thinking'] {
-  border-style: dashed;
 }
 
 .agent-thinking {
@@ -306,23 +300,22 @@
 .agent-tool__output {
   margin: 0;
   padding: var(--cr-space-4) var(--cr-space-5);
-  border: var(--cr-border);
   border-radius: var(--cr-radius-control);
   background: var(--cr-ink-950);
-  font: var(--cr-text-sm) / 1.55 var(--mono);
+  color: var(--text);
+  font: var(--cr-conv-text-code) / var(--cr-conv-leading-code) var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .agent-tool__error {
   color: var(--danger);
-  font: var(--cr-text-sm) / 1.55 var(--mono);
+  font: var(--cr-conv-text-code) / var(--cr-conv-leading-code) var(--mono);
   white-space: pre-wrap;
 }
 
 .agent-tool__empty {
   color: var(--muted);
-  font-size: var(--cr-text-sm);
 }
 
 /* Long content: clipped with "Show more", then scrollable. */
@@ -346,7 +339,7 @@
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-meta);
   font-weight: 600;
   cursor: pointer;
 }
@@ -384,7 +377,7 @@
   margin-left: var(--cr-space-2);
   text-decoration: none;
   color: var(--faint);
-  font: 700 var(--cr-text-xs) var(--mono);
+  font: 700 var(--cr-conv-text-meta) var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -410,7 +403,7 @@
 /* --- HTML answers and annotations --- */
 
 .agent-html-answer {
-  margin: var(--cr-space-4) 0;
+  margin: var(--cr-conv-space-block) 0;
 }
 
 .agent-html-answer .rich-block {
@@ -429,7 +422,7 @@
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: var(--cr-text-xs);
+  font-size: var(--cr-conv-text-meta);
   cursor: pointer;
 }
 
@@ -440,7 +433,7 @@
 .agent-html-answer__blocked {
   margin-top: var(--cr-space-2);
   color: var(--warning);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
 }
 
 .agent-annotations {
@@ -467,7 +460,7 @@
 .agent-annotations__text {
   flex: 1;
   min-width: 0;
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
   overflow-wrap: anywhere;
 }
 
@@ -632,8 +625,8 @@
   border-radius: var(--cr-radius-control);
 }
 
-/* Mode: a compact select in the toolbar and in child rows. */
-.agent-mode {
+/* An agent setting (model, thinking, mode): a compact select under the composer and in child rows. */
+.agent-select {
   flex: none;
   width: auto;
   max-width: 160px;
@@ -642,8 +635,11 @@
   font-size: var(--cr-text-xs);
 }
 
-.agent-mode--text {
+.agent-select--text {
+  overflow: hidden;
   color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --- Permissions --- */
@@ -726,12 +722,47 @@
 /* --- Composer --- */
 
 .agent-composer {
+  position: relative;
   display: grid;
   flex: none;
   gap: var(--cr-space-3);
-  padding: var(--cr-space-4) var(--cr-space-6) var(--cr-space-5);
+  padding: var(--cr-space-4) var(--cr-space-6) var(--cr-space-3);
   border-top: var(--cr-border);
   background: var(--panel-2);
+}
+
+.agent-composer__form {
+  display: grid;
+  gap: var(--cr-space-3);
+}
+
+/* The composer's top edge, dragged to resize the message box. */
+.agent-composer__grip {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 7px;
+  outline: none;
+  cursor: ns-resize;
+}
+
+.agent-composer__grip::after {
+  position: absolute;
+  top: 3px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  content: '';
+  transition: background var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-composer__grip:hover::after,
+.agent-composer__grip:focus-visible::after {
+  height: 2px;
+  background: var(--accent);
 }
 
 .agent-composer__label {
@@ -743,9 +774,13 @@
   white-space: nowrap;
 }
 
+/* Grows upward with its text, from about two lines up to a large share of the node; a height the user
+   dragged to stays within the same bounds. */
 .agent-composer .agent-composer__input {
-  max-height: 160px;
+  min-height: calc(2lh + 2 * var(--cr-space-3) + 2px);
+  max-height: 60cqh;
   resize: none;
+  field-sizing: content;
 }
 
 .agent-composer__actions {
@@ -753,6 +788,73 @@
   align-items: center;
   gap: var(--cr-space-4);
   min-width: 0;
+}
+
+/* Provider, model, thinking, and mode, under the message box. */
+.agent-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-3);
+  min-width: 0;
+}
+
+.agent-settings__provider {
+  flex: none;
+  color: var(--muted);
+  font: 650 var(--cr-text-xs) var(--font);
+}
+
+/* Context, output tokens, and cost, at the end of the settings row. */
+.agent-usage {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--cr-space-3);
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--cr-text-xs);
+  cursor: default;
+}
+
+.agent-usage__rings {
+  flex: none;
+}
+
+.agent-usage__track {
+  stroke: var(--line);
+}
+
+.agent-usage__fill {
+  stroke: var(--accent);
+  transition: stroke-dashoffset var(--cr-duration-base) var(--cr-ease-standard);
+}
+
+.agent-usage__ring--compact .agent-usage__fill {
+  stroke: var(--muted);
+}
+
+.agent-usage .agent-usage__fill--warning {
+  stroke: var(--warning);
+}
+
+.agent-usage .agent-usage__fill--danger {
+  stroke: var(--danger);
+}
+
+.agent-usage__values {
+  display: inline-flex;
+  gap: var(--cr-space-4);
+  white-space: nowrap;
+}
+
+.agent-usage__details {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .agent-composer__hint {
@@ -907,7 +1009,6 @@
   object-fit: contain;
 }
 
-.agent-expansion__title,
 .agent-context-picker__title {
   padding: 0 var(--cr-space-2);
   color: var(--muted);
@@ -916,13 +1017,6 @@
   text-transform: uppercase;
 }
 
-.agent-expansion__custom {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: var(--cr-text-xs);
-}
-
-.agent-expansion__footer,
 .agent-context-picker__footer {
   display: flex;
   align-items: center;
@@ -932,7 +1026,6 @@
   border-top: var(--cr-border);
 }
 
-.agent-expansion__hint,
 .agent-context-picker__hint,
 .agent-context-picker__empty {
   color: var(--muted);
@@ -990,8 +1083,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-toolbar__button,
-  .agent-pane__toggle {
+  .agent-composer__grip::after,
+  .agent-pane__toggle,
+  .agent-usage__fill {
     transition: none;
   }
 }
