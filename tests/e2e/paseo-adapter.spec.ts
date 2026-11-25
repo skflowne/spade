@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { DaemonConnectionError, type ConnectionState } from '@getpaseo/client/internal/daemon-client'
 import { AGENT_PERMISSION_DETAIL_LIMIT, AGENT_TIMELINE_PAGE_LIMIT } from '../../src/shared/agents'
@@ -189,7 +190,11 @@ async function connectedAdapter(driver = new FakeDriver()) {
 }
 
 test.describe('daemon URL resolution', () => {
-  const files = (entries: Record<string, string>) => (path: string) => entries[path] ?? null
+  // Keyed by resolved path, so `/home/me/.paseo/paseo.pid` also names the file the resolver joins on Windows.
+  const files = (entries: Record<string, string>) => {
+    const byPath = new Map(Object.entries(entries).map(([path, text]) => [resolve(path), text]))
+    return (path: string) => byPath.get(resolve(path)) ?? null
+  }
 
   test('prefers the explicit setting, then the environment, then the local daemon, then the default', () => {
     const readFile = files({ '/home/me/.paseo/paseo.pid': JSON.stringify({ pid: 1, listen: '127.0.0.1:6768' }) })
