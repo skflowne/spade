@@ -86,6 +86,8 @@ export type SpadeHostBridge = {
     // Fires after every applied command, whoever issued it.
     onChanged(listener: (canvas: Canvas) => void): () => void
     execute(projectId: string, command: CanvasCommand): Promise<CanvasCommandResponse>
+    // Reports every node whose side drawer is open, so placement keeps new nodes clear of them.
+    setOpenDrawers(nodeIds: string[]): Promise<Result>
   }
   agents: {
     listProviders(): Promise<Result<{ providers: AgentProviderInfo[] }>>

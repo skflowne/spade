@@ -9,6 +9,10 @@ export const PARENT_CHILD_SPACING = 160
 export const TREE_SPACING = 240
 // Footprint of a node whose entity type is not registered, so it still reserves space.
 export const UNKNOWN_ENTITY_SIZE: Size = { width: 320, height: 200 }
+// An open side drawer, as `.spade-node__drawer` (app.css) draws it: past the node's right edge, at the node's height.
+export const DRAWER_GAP = 6
+export const DRAWER_WIDTH = 360
+export const DRAWER_MIN_HEIGHT = 320
 
 type SizeSource = Pick<EntityDefinition, 'defaultSize'> | null
 type PresentationSource = Pick<EntityDefinition, 'defaultSize' | 'collapsedSize'> | null
@@ -26,6 +30,16 @@ export function presentedSize(node: Pick<CanvasNode, 'size' | 'collapsed'>, defi
 
 export function reservedRect(node: Pick<CanvasNode, 'size' | 'position'>, definition: SizeSource): Rect {
   return { ...node.position, ...reservedSize(node, definition) }
+}
+
+// Beside the node's expanded footprint, so expanding a collapsed node never pushes its drawer onto a neighbour.
+function drawerRect(nodeRect: Rect): Rect {
+  return {
+    x: nodeRect.x + nodeRect.width + DRAWER_GAP,
+    y: nodeRect.y,
+    width: DRAWER_WIDTH,
+    height: Math.max(nodeRect.height, DRAWER_MIN_HEIGHT)
+  }
 }
 
 // A rectangle a new node must keep at least `clearance` away from on both axes.
@@ -85,17 +99,23 @@ function boundingRect(rects: readonly Rect[]): Rect {
 }
 
 // Where a new node of `size` starts: as the next child of `parentId`, or as a new root when it is null.
+// `openDrawers`: nodes whose side drawer is open, a session-only renderer state the caller passes in.
 export function placeNode(
   canvas: Canvas,
   entities: EntityRegistry,
-  placement: { parentId: string | null; size: Size }
+  placement: { parentId: string | null; size: Size; openDrawers?: readonly string[] }
 ): Point {
   const definitionOf = (node: CanvasNode): SizeSource =>
     entities.has(node.entityType) ? entities.resolve(node.entityType) : null
   const rects = new Map(canvas.nodes.map((node) => [node.id, reservedRect(node, definitionOf(node))]))
   const archived = new Set(canvas.nodes.filter((node) => node.archived).map((node) => node.id))
-  // Everything a node keeps new nodes out of. Archived nodes reserve nothing.
-  const occupiedBy = (id: string): Rect[] => (archived.has(id) ? [] : [rects.get(id)!])
+  const drawers = new Set(placement.openDrawers)
+  // Everything a node keeps new nodes out of: itself and its open drawer. Archived nodes reserve nothing.
+  const occupiedBy = (id: string): Rect[] => {
+    if (archived.has(id)) return []
+    const rect = rects.get(id)!
+    return drawers.has(id) ? [rect, drawerRect(rect)] : [rect]
+  }
 
   if (placement.parentId === null) {
     return placeRoot({ occupied: canvas.nodes.flatMap((node) => occupiedBy(node.id)), size: placement.size })

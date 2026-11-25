@@ -24,6 +24,11 @@ export function id(value: unknown, name: string): string {
   return value
 }
 
+export function ids(value: unknown, name: string): string[] {
+  if (!Array.isArray(value)) throw new InvalidArgumentError(`${name} must be an array`)
+  return value.map((entry, index) => id(entry, `${name}[${index}]`))
+}
+
 export function text(value: unknown, name: string, options: { allowEmpty?: boolean } = {}): string {
   if (typeof value !== 'string' || value.length > TEXT_LENGTH_LIMIT) {
     throw new InvalidArgumentError(`${name} must be a string`)
@@ -65,8 +70,7 @@ export function promptInput(value: unknown): { text: string; contextNodeIds?: st
   const input = fields(value, 'input', ['text', 'contextNodeIds'])
   const parsed: { text: string; contextNodeIds?: string[] } = { text: text(input.text, 'input.text') }
   if (input.contextNodeIds !== undefined) {
-    if (!Array.isArray(input.contextNodeIds)) throw new InvalidArgumentError('input.contextNodeIds must be an array')
-    parsed.contextNodeIds = input.contextNodeIds.map((entry, index) => id(entry, `input.contextNodeIds[${index}]`))
+    parsed.contextNodeIds = ids(input.contextNodeIds, 'input.contextNodeIds')
   }
   return parsed
 }

@@ -36,6 +36,7 @@ import {
   renderedViewport,
   scratchDirectory,
   selectedProjectId,
+  unobstructedArea,
   updateSettings,
   type Spade
 } from './ui-harness'
@@ -1259,6 +1260,69 @@ test('a live HTML answer submits its message, data, and annotations as the next 
     await draft.press('Escape')
     await expect(nodeBody(page, 'Agent')).toHaveAttribute('data-active', 'false')
     await expect(nodeHeader(page, 'Agent')).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
+test('an agent expanded from the agents pane lands clear of every open drawer and is focused whole', async () => {
+  test.setTimeout(60_000)
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    await setProviders(app, { providers: PROVIDERS })
+    const leadId = await seedAgent(session, 'Lead')
+    const first = childFor('first', { title: 'First' })
+    const second = childFor('second', { title: 'Second' })
+    const delegated = async (child: ChildAgentInfo): Promise<string> => {
+      // What the agent service runs for Expand; placement happens in the main process.
+      const response = await execute(page, {
+        type: 'spawnChild',
+        sourceNodeId: leadId,
+        origin: 'delegated',
+        node: {
+          entityType: 'agent',
+          config: { provider: 'claude', model: 'opus', mode: 'default', prompt: null },
+          title: child.title!,
+          resourceRef: { provider: 'paseo', kind: 'agent', id: child.agentId }
+        }
+      })
+      if (!response.ok || !response.nodeId) throw new Error(JSON.stringify(response))
+      return response.nodeId
+    }
+    const goTo = async (title: string): Promise<void> => {
+      await page.getByRole('combobox', { name: 'Search nodes' }).fill(title)
+      await page.keyboard.press('Enter')
+      await expectCenteredInView(page, canvasNode(page, title))
+    }
+
+    // First is already expanded below Lead, with its own agents pane open.
+    const firstId = await delegated(first)
+    await pushRuntime(app, runtimeFor(session.projectId, firstId, { agentId: 'first', parentAgentId: 'fake-1', title: 'First', children: [childFor('helper')] }))
+    await showAgent(session, leadId, [], { mode: 'default', children: [{ ...first, nodeId: firstId }, second] })
+    await goTo('First')
+    await canvasNode(page, 'First').getByRole('button', { name: /^Agents\s*1$/ }).click()
+    await expect(agentsPane(page, 'First')).toBeVisible()
+
+    await goTo('Lead')
+    await canvasNode(page, 'Lead').getByRole('button', { name: /^Agents\s*2$/ }).click()
+    const secondId = await delegated(second)
+    await setReply(app, 'agents.expandChild', { ok: true, nodeId: secondId })
+    await agentsPane(page, 'Lead').getByRole('listitem', { name: 'Agent Second' }).getByRole('button', { name: 'Expand' }).click()
+
+    // Second's natural slot, beside First, is under First's drawer: it starts past the drawer instead.
+    const positions = new Map((await readCanvas(page)).nodes.map((node) => [node.id, node.position]))
+    expect(positions.get(secondId)).toEqual({ x: positions.get(firstId)!.x + 640 + 6 + 360 + 96, y: positions.get(firstId)!.y })
+    const node = canvasNode(page, 'Second')
+    await expectCenteredInView(page, node)
+    const box = (await node.boundingBox())!
+    const area = await unobstructedArea(page)
+    expect(box.x).toBeGreaterThanOrEqual(area.x)
+    expect(box.y).toBeGreaterThanOrEqual(area.y)
+    expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width)
+    expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height)
+    const drawer = (await agentsPane(page, 'First').boundingBox())!
+    expect(drawer.x + drawer.width).toBeLessThan(box.x)
   } finally {
     await app.close()
   }

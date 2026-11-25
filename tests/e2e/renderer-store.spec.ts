@@ -148,7 +148,11 @@ test.describe('agent runtimes', () => {
     const listeners: { state?: (app: AppState) => void; canvas?: (canvas: Canvas) => void; runtime?: (runtime: AgentRuntime) => void } = {}
     const host = {
       app: { onState: (listener: (app: AppState) => void) => ((listeners.state = listener), () => {}), getState: () => new Promise(() => {}) },
-      canvas: { onChanged: (listener: (canvas: Canvas) => void) => ((listeners.canvas = listener), () => {}), get: () => new Promise(() => {}) },
+      canvas: {
+        onChanged: (listener: (canvas: Canvas) => void) => ((listeners.canvas = listener), () => {}),
+        get: () => new Promise(() => {}),
+        setOpenDrawers: async () => ({ ok: true })
+      },
       agents: { onRuntime: (listener: (runtime: AgentRuntime) => void) => ((listeners.runtime = listener), () => {}), getRuntimes: async () => [] }
     }
     return { host: host as unknown as SpadeHostBridge, listeners }
@@ -197,5 +201,28 @@ test.describe('agent runtimes', () => {
     listeners.canvas!(pushed(canvasOf({ nodes: [node('a')], edges: [] })))
 
     expect([...store.getSnapshot().runtimes.keys()].sort()).toEqual(['a', 'elsewhere'])
+  })
+})
+
+test.describe('side drawers', () => {
+  test('the main process hears every open drawer, starting from none, so placement keeps clear of them', async () => {
+    const reports: string[][] = []
+    const host = {
+      app: { onState: () => () => {}, getState: () => new Promise(() => {}) },
+      canvas: {
+        onChanged: () => () => {},
+        setOpenDrawers: async (nodeIds: string[]) => (reports.push(nodeIds), { ok: true })
+      },
+      agents: { onRuntime: () => () => {} }
+    }
+    const store = new SpadeStore(host as unknown as SpadeHostBridge)
+    store.start()
+    store.setDrawerOpen('a', true)
+    store.setDrawerOpen('b', true)
+    store.setDrawerOpen('b', true)
+    store.setDrawerOpen('a', false)
+
+    expect(reports).toEqual([[], ['a'], ['a', 'b'], ['b']])
+    expect([...store.getSnapshot().session.openDrawers]).toEqual(['b'])
   })
 })

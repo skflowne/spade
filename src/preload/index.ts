@@ -47,7 +47,8 @@ const bridge: SpadeHostBridge = {
   canvas: {
     get: (projectId) => unwrap('canvas.get', projectId),
     onChanged: listen(SPADE_HOST_EVENTS.canvasChanged),
-    execute: (projectId, command) => request('canvas.execute', projectId, command)
+    execute: (projectId, command) => request('canvas.execute', projectId, command),
+    setOpenDrawers: (nodeIds) => request('canvas.setOpenDrawers', nodeIds)
   },
   agents: {
     listProviders: () => request('agents.listProviders'),

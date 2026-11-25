@@ -30,6 +30,8 @@ export type CanvasCommandContext = {
   entities: EntityRegistry
   // Id for the node a creation command creates; defaults to createId().
   nodeId?: string
+  // Nodes whose side drawer is open in the app window; placement keeps new nodes clear of those drawers.
+  openDrawers?: readonly string[]
 }
 
 export type CanvasCommandResult = { canvas: Canvas; outcome: CanvasCommandOutcome }
@@ -239,7 +241,11 @@ function createNode(
   const parentId = placement.kind === 'child' ? placement.parentId : null
   const position =
     seed.position ??
-    placeNode(canvas, context.entities, { parentId, size: reservedSize({ size: seed.size }, definition) })
+    placeNode(canvas, context.entities, {
+      parentId,
+      size: reservedSize({ size: seed.size }, definition),
+      openDrawers: context.openDrawers
+    })
   const title = seed.title ?? definition.displayName
 
   const node: CanvasNode = {
