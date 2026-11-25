@@ -475,6 +475,96 @@ test.describe('node state', () => {
     expect(flags()).toEqual([off, off, off])
   })
 
+  test('bulk collapse, expand, archive, and restore flag each named node alone, recording the nodes that changed', () => {
+    const session = new Session()
+    const a = session.root()
+    const b = session.child(a)
+    const c = session.root()
+    const start = session.canvas.activity.length
+    const flags = () => session.canvas.nodes.map(({ collapsed, archived }) => ({ collapsed, archived }))
+    const off = { collapsed: false, archived: false }
+
+    session.run({ type: 'collapseNodes', nodeIds: [a, c] }, { now: T1 })
+    expect(flags()).toEqual([{ ...off, collapsed: true }, off, { ...off, collapsed: true }])
+    expect(session.node(a).updatedAt).toBe(T1)
+    expect(session.node(b).updatedAt).toBe(T0)
+    expect(session.canvas.activity.at(-1)).toMatchObject({ command: 'collapseNodes', summary: 'Collapsed 2 nodes', nodeIds: [a, c] })
+
+    // Only what changes is recorded: a is collapsed already.
+    session.run({ type: 'collapseNodes', nodeIds: [a, b] })
+    expect(session.canvas.activity.at(-1)).toMatchObject({ summary: 'Collapsed "Note"', nodeIds: [b] })
+    session.run({ type: 'expandNodes', nodeIds: [a, b, c] })
+    expect(flags()).toEqual([off, off, off])
+
+    // Archiving a parent leaves its children alone.
+    session.run({ type: 'archiveNodes', nodeIds: [a, c] })
+    expect(flags()).toEqual([{ ...off, archived: true }, off, { ...off, archived: true }])
+    const archived = session.canvas
+    session.run({ type: 'archiveNodes', nodeIds: [c, a] })
+    expect(session.canvas).toBe(archived)
+    session.run({ type: 'restoreNodes', nodeIds: [a, c] })
+    expect(flags()).toEqual([off, off, off])
+
+    expect(session.canvas.activity.slice(start).map(({ command, nodeIds }) => [command, nodeIds.length])).toEqual([
+      ['collapseNodes', 2],
+      ['collapseNodes', 1],
+      ['expandNodes', 3],
+      ['archiveNodes', 2],
+      ['restoreNodes', 2]
+    ])
+    const before = session.canvas
+    expectError(() => session.run({ type: 'archiveNodes', nodeIds: [a, 'ghost'] }), 'unknown-node')
+    expect(session.canvas).toBe(before)
+  })
+
+  test('arrangeNodes lines up the nodes as drawn, or sizes their expanded footprints alike, as one recorded change', () => {
+    const session = new Session()
+    const a = session.root()
+    const b = session.root(agentSeed())
+    const c = session.root(note('c', { collapsed: true }))
+    session.run({
+      type: 'moveNodes',
+      moves: [
+        { nodeId: b, position: { x: 1000, y: 50 } },
+        { nodeId: c, position: { x: 100, y: 900 } }
+      ]
+    })
+    const start = session.canvas.activity.length
+
+    // The lowest bottom edge is the collapsed note's, 900 + 96: it stays, the others move down to it.
+    session.run({ type: 'arrangeNodes', nodeIds: [a, b, c], arrangement: 'align-bottom' }, { now: T1 })
+    expect(session.canvas.nodes.map(({ position }) => position)).toEqual([
+      { x: 0, y: 996 - SIZES.note.height },
+      { x: 1000, y: 996 - SIZES.agent.height },
+      { x: 100, y: 900 }
+    ])
+    expect(session.node(a).size).toBeUndefined()
+    expect(session.node(c).updatedAt).toBe(T0)
+    expect(session.canvas.activity.at(-1)).toMatchObject({
+      actor: user,
+      command: 'arrangeNodes',
+      summary: 'Aligned 2 nodes to the bottom',
+      nodeIds: [a, b]
+    })
+
+    const aligned = session.canvas
+    session.run({ type: 'arrangeNodes', nodeIds: [c, b, a, a], arrangement: 'align-bottom' })
+    expect(session.canvas).toBe(aligned)
+
+    // The agent's default size is the largest; the collapsed note takes it as its expanded size and stays collapsed.
+    session.run({ type: 'arrangeNodes', nodeIds: [a, b, c], arrangement: 'same-size' })
+    expect(session.canvas.nodes.map(({ size, collapsed }) => ({ size, collapsed }))).toEqual([
+      { size: SIZES.agent, collapsed: false },
+      { size: undefined, collapsed: false },
+      { size: SIZES.agent, collapsed: true }
+    ])
+    expect(session.node(a).position).toEqual({ x: 0, y: 996 - SIZES.note.height })
+    expect(session.canvas.activity.at(-1)).toMatchObject({ summary: 'Gave 2 nodes the same size', nodeIds: [a, c] })
+    expect(session.canvas.activity.length).toBe(start + 2)
+
+    expectError(() => session.run({ type: 'arrangeNodes', nodeIds: [a, 'ghost'], arrangement: 'tidy-grid' }), 'unknown-node')
+  })
+
   test('state commands reject unknown nodes', () => {
     const session = new Session()
     for (const type of ['collapseNode', 'expandBranch', 'archiveBranch', 'removeNode', 'removeBranch'] as const) {
