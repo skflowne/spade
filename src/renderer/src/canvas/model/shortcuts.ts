@@ -8,6 +8,7 @@ export type NodeViewAction = 'focus' | 'fit' | 'full-height' | 'restore'
 
 export type CanvasShortcut =
   | { kind: 'search' }
+  | { kind: 'select-all' }
   | { kind: 'history'; step: -1 | 1 }
   | { kind: 'related'; direction: RelatedDirection }
   | { kind: 'node-view'; action: NodeViewAction }
@@ -33,7 +34,8 @@ export function canvasShortcut(chord: KeyChord): CanvasShortcut | null {
   const { altKey, ctrlKey, metaKey, shiftKey } = chord
   if ((ctrlKey || metaKey) && !altKey && !shiftKey) {
     const key = chord.key.toLowerCase()
-    return key === 'k' || key === 'f' ? { kind: 'search' } : null
+    if (key === 'k' || key === 'f') return { kind: 'search' }
+    return key === 'a' ? { kind: 'select-all' } : null
   }
   if (!altKey || ctrlKey || metaKey || shiftKey) return null
   switch (chord.code) {
@@ -77,5 +79,8 @@ export const SHORTCUT_HELP: ReadonlyArray<{ keys: string[]; action: string }> = 
   { keys: ['Alt', '0'], action: "Restore the current node's size from before focus" },
   { keys: ['Tab'], action: "Move between nodes' headers" },
   { keys: ['Enter'], action: "Use the focused node's content" },
-  { keys: ['Esc'], action: 'Give input back to the canvas' }
+  { keys: ['Esc'], action: 'Give input back to the canvas; then, clear the selection' },
+  { keys: ['Ctrl', 'A'], action: 'Select every node' },
+  { keys: ['Shift', 'Click'], action: 'Add a node to the selection or take it out (also Ctrl+Click)' },
+  { keys: ['Shift', 'Drag'], action: 'From empty canvas: select the nodes the box touches' }
 ]

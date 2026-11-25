@@ -7,6 +7,7 @@ import {
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useReactFlow,
   useStoreApi,
   type Edge,
@@ -51,6 +52,8 @@ import { canvasShortcut, type NodeViewAction } from './model/shortcuts'
 import { focusNodeHeader, isOnNodeHeader } from './nodeFocus'
 import { overviewSize } from './overview/CanvasMiniMap'
 import { paneMenuItems } from './paneMenu'
+import { SelectionBar } from './selection/SelectionBar'
+import { selectionMenuItems, type Selection, type SelectionCommands } from './selection/selectionMenu'
 import { MoveDialog } from './spawn/MoveDialog'
 import { SpawnDialog, type SpawnDialogMode } from './spawn/SpawnDialog'
 import { SpawnRequests, type SpawnEntry } from './spawn/spawnRequests'
@@ -60,6 +63,10 @@ import { FOCUS_MARGIN, focusViewport, readableRect, type FocusMode } from './vie
 const ZOOM_LIMITS = { minZoom: 0.1, maxZoom: 2 }
 const FIT_PADDING = 0.08
 const VIEWPORT_SAVE_DELAY_MS = 400
+// Shift or Ctrl (Cmd on macOS) + click adds a node to the selection or takes it out. Shift + drag from empty canvas
+// draws a selection box (React Flow's default selection key); plain drag keeps panning.
+const MULTI_SELECTION_KEYS = ['Shift', 'Control', 'Meta']
+const SELECTION_BOX_KEY = 'Shift'
 const nodeTypes: NodeTypes = { entity: EntityNode }
 const edgeTypes: EdgeTypes = { [REFERENCE_EDGE_TYPE]: ReferenceEdge }
 
@@ -145,6 +152,15 @@ function CanvasSurface({
     })
   }, [])
 
+  // The selected nodes, as one stable list while the selection itself stays the same (a drag changes `nodes` on
+  // every frame).
+  const selectionKey = nodes.flatMap((node) => (node.selected ? [node.id] : [])).join('\n')
+  const selectedIds = useMemo<readonly string[]>(() => (selectionKey === '' ? [] : selectionKey.split('\n')), [selectionKey])
+  const selection = useMemo<Selection>(
+    () => ({ nodeIds: selectedIds, allCollapsed: selectedIds.every((id) => records.get(id)?.collapsed === true) }),
+    [selectedIds, records]
+  )
+
   const [initialViewport] = useState(canvas.viewport)
   // Decided once, when the canvas opens. React Flow re-arms its fit whenever this prop turns true and runs it on
   // the next node measurement, so a canvas that opened empty would jump to a fit at an arbitrary later moment,
@@ -164,8 +180,8 @@ function CanvasSurface({
   const [panel, setPanel] = useState<PanelState | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuRequest | null>(null)
 
-  const latest = useRef({ view, canvas, picking, history, activeNodeId, currentNodeId })
-  latest.current = { view, canvas, picking, history, activeNodeId, currentNodeId }
+  const latest = useRef({ view, canvas, picking, history, activeNodeId, currentNodeId, selection })
+  latest.current = { view, canvas, picking, history, activeNodeId, currentNodeId, selection }
 
   // A collapsed, hidden, archived, or removed node has no body to hold the input: the canvas takes it back.
   useEffect(() => {
@@ -244,6 +260,36 @@ function CanvasSurface({
       current.map((node) => ((node.id === nodeId) === Boolean(node.selected) ? node : { ...node, selected: node.id === nodeId }))
     )
   }, [])
+
+  const setAllSelected = useCallback((selected: boolean) => {
+    setNodes((current) => current.map((node) => (Boolean(node.selected) === selected ? node : { ...node, selected })))
+    if (!selected) setSelectedEdges(new Set())
+  }, [])
+
+  // Each one command over every selected node. Undoing a bulk archive restores exactly what it archived.
+  const selectionCommands = useMemo<SelectionCommands>(
+    () => ({
+      arrange(arrangement) {
+        void execute({ type: 'arrangeNodes', nodeIds: [...latest.current.selection.nodeIds], arrangement })
+      },
+      setCollapsed(collapsed) {
+        void execute({ type: collapsed ? 'collapseNodes' : 'expandNodes', nodeIds: [...latest.current.selection.nodeIds] })
+      },
+      async archive() {
+        const byId = canvasIndex(latest.current.canvas).byId
+        const archived = latest.current.selection.nodeIds.filter((id) => byId.get(id)?.archived === false)
+        if (archived.length === 0) return
+        const response = await execute({ type: 'archiveNodes', nodeIds: archived })
+        if (!response.ok) return
+        store.inform(`Archived ${archived.length} ${archived.length === 1 ? 'node' : 'nodes'}.`, {
+          label: 'Undo',
+          run: () => void execute({ type: 'restoreNodes', nodeIds: archived })
+        })
+      },
+      clear: () => setAllSelected(false)
+    }),
+    [execute, store, setAllSelected]
+  )
 
   // Fitting frames the nodes in the canvas area the overview leaves free.
   const { minimap } = useSession()
@@ -359,6 +405,8 @@ function CanvasSurface({
           const nodeId = latest.current.activeNodeId
           setActiveNodeId(null)
           focusNodeHeader(nodeId)
+        } else if (latest.current.selection.nodeIds.length > 0 && !belongsToOverlay(event.target) && !isEditable(event.target)) {
+          setAllSelected(false)
         }
         return
       }
@@ -367,6 +415,10 @@ function CanvasSurface({
       if (latest.current.picking || latest.current.activeNodeId !== null || isEditable(event.target)) return
       if (document.querySelector('dialog[open]')) return
       event.preventDefault()
+      if (shortcut.kind === 'select-all') {
+        setAllSelected(true)
+        return
+      }
       if (shortcut.kind === 'history') {
         stepHistory(shortcut.step)
         return
@@ -385,7 +437,7 @@ function CanvasSurface({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [navigate, stepHistory])
+  }, [navigate, stepHistory, setAllSelected])
 
   // --- Actions shared with nodes, dialogs, overlays, the sidebar section, and extensions ---
 
@@ -449,10 +501,16 @@ function CanvasSurface({
       finishResize(nodeId, rect) {
         if (canvasIndex(latest.current.canvas).byId.has(nodeId)) commitRect(nodeId, rect)
       },
-      openContextMenu: setContextMenu
+      openContextMenu: setContextMenu,
+      openSelectionMenu(nodeId, at) {
+        const current = latest.current.selection
+        if (current.nodeIds.length < 2 || !current.nodeIds.includes(nodeId)) return false
+        setContextMenu({ at, label: `${current.nodeIds.length} selected nodes`, items: selectionMenuItems(current, selectionCommands) })
+        return true
+      }
     }
     // commitRect, commitMoves, and clearPending only touch refs and stable setters.
-  }, [execute, focusRect, navigate, stepHistory, flow, fitViewOptions, spawns, store, prompts])
+  }, [execute, focusRect, navigate, stepHistory, flow, fitViewOptions, spawns, store, prompts, selectionCommands])
 
   // --- Dragging ---
 
@@ -569,6 +627,9 @@ function CanvasSurface({
                       fitViewOptions={fitViewOptions}
                       minZoom={ZOOM_LIMITS.minZoom}
                       maxZoom={ZOOM_LIMITS.maxZoom}
+                      multiSelectionKeyCode={MULTI_SELECTION_KEYS}
+                      selectionKeyCode={SELECTION_BOX_KEY}
+                      selectionMode={SelectionMode.Partial}
                       nodesConnectable={false}
                       nodesFocusable={false}
                       edgesFocusable={false}
@@ -582,6 +643,9 @@ function CanvasSurface({
                       {canvasOverlays.map((Overlay, index) => (
                         <Overlay key={index} />
                       ))}
+                      {selection.nodeIds.length > 1 && !picking ? (
+                        <SelectionBar selection={selection} commands={selectionCommands} />
+                      ) : null}
                     </ReactFlow>
                     {picking ? (
                       <div className="picking-banner" data-testid="picking-banner" role="status">
@@ -678,6 +742,9 @@ function syncNodes(
       width: size.width,
       height: size.height,
       data: { record, view: entry },
+      // A selection box never starts over a node: Shift + click there toggles the node, and an active body
+      // keeps its own Shift gestures (React Flow skips its selection key inside `nokey`).
+      className: 'nokey',
       dragHandle: `.${DRAG_HANDLE_CLASS}`,
       selected: old?.selected ?? false
     }

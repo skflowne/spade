@@ -849,7 +849,16 @@ legend {
   --xy-edge-stroke-width: 1.5;
   --xy-node-border-radius: var(--cr-radius-panel);
   --xy-resize-background-color: var(--accent);
+  --xy-selection-background-color: rgba(var(--accent-rgb), 0.08);
+  --xy-selection-border: 1px dashed var(--accent);
   background: var(--canvas);
+}
+
+/* React Flow covers a box-selected group with a rectangle of its own that takes every click on the nodes under
+   it. SPADE never shows it: selected nodes stay usable, a drag on any selected header moves them all, and a
+   right-click on one opens the selection's menu. */
+.react-flow__nodesselection {
+  display: none;
 }
 
 .react-flow__pane.draggable:not(.dragging) {
@@ -1377,6 +1386,35 @@ kbd {
   border-radius: var(--cr-radius-control);
   background: var(--panel);
   box-shadow: var(--cr-shadow-1);
+}
+
+.react-flow__panel.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--cr-radius-control);
+  background: var(--panel);
+  box-shadow: var(--cr-shadow-2);
+}
+
+.selection-bar .cr-button {
+  min-height: 26px;
+  padding: 0 var(--cr-space-3);
+}
+
+.selection-bar__menu svg {
+  font-size: var(--cr-text-xs);
+}
+
+.selection-bar__count {
+  padding: 0 var(--cr-space-3);
+  border-right: var(--cr-border);
+  color: var(--accent);
+  font: 700 var(--cr-text-xs) var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .view-controls .cr-button {

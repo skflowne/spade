@@ -386,9 +386,11 @@ test.describe('keyboard shortcuts', () => {
     ...overrides
   })
 
-  test('maps search, history, and related-node chords', () => {
+  test('maps search, select-all, history, and related-node chords', () => {
     expect(canvasShortcut(chord({ key: 'k', ctrlKey: true }))).toEqual({ kind: 'search' })
     expect(canvasShortcut(chord({ key: 'F', ctrlKey: true }))).toEqual({ kind: 'search' })
+    expect(canvasShortcut(chord({ key: 'a', ctrlKey: true }))).toEqual({ kind: 'select-all' })
+    expect(canvasShortcut(chord({ key: 'A', metaKey: true }))).toEqual({ kind: 'select-all' })
     expect(canvasShortcut(chord({ code: 'ArrowLeft', altKey: true }))).toEqual({ kind: 'history', step: -1 })
     expect(canvasShortcut(chord({ code: 'ArrowRight', altKey: true }))).toEqual({ kind: 'history', step: 1 })
     expect(canvasShortcut(chord({ code: 'ArrowUp', altKey: true }))).toEqual({ kind: 'related', direction: 'parent' })
@@ -416,6 +418,8 @@ test.describe('keyboard shortcuts', () => {
     expect(canvasShortcut(chord({ code: 'ArrowUp', altKey: true, ctrlKey: true }))).toBeNull()
     expect(canvasShortcut(chord({ key: 'k', ctrlKey: true, shiftKey: true }))).toBeNull()
     expect(canvasShortcut(chord({ key: 'k' }))).toBeNull()
+    expect(canvasShortcut(chord({ key: 'a', ctrlKey: true, shiftKey: true }))).toBeNull()
+    expect(canvasShortcut(chord({ key: 'a' }))).toBeNull()
   })
 })
 
