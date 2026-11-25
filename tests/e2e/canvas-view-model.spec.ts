@@ -200,7 +200,7 @@ test.describe('focus viewport', () => {
     expect(260 * small.zoom + small.x).toBeCloseTo(500)
     expect(300 * small.zoom + small.y).toBeCloseTo(48 + (800 - 48 - 165) / 2)
 
-    // A 960×640 node: zoomed out until it fits between the breadcrumb and the minimap, with the margin kept.
+    // A 960×640 node: zoomed out until it fits between the covered top and bottom edges, with the margin kept.
     const large = focusViewport({ x: 0, y: 0, width: 960, height: 640 }, screen, 'readable', limits, covered)
     expect(large.zoom).toBeLessThan(1)
     const top = large.y

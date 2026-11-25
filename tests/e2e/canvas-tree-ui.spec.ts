@@ -97,7 +97,7 @@ test('spawns nodes with every target choice, readable and without overlap, and n
   try {
     await createNoteFromToolbar(page, { title: 'Root A', body: 'The first tree' })
 
-    // A user-initiated spawn centers the new node at 100%, in the area the breadcrumb and the minimap leave free.
+    // A user-initiated spawn centers the new node at 100%, in the area the minimap leaves free.
     await spawnFrom(page, 'Root A', 'Child 1')
     expect(await parentTitleOf(page, 'Child 1')).toBe('Root A')
     expect((await renderedViewport(page)).zoom).toBeCloseTo(1, 3)
@@ -677,7 +677,7 @@ test('lets a slow creation finish after its dialog is closed, without taking a l
 
     await other.getByRole('button', { name: 'Create' }).click()
     await expect(other).toBeHidden()
-    await expect(page.getByRole('navigation', { name: 'Current focus' }).locator('[aria-current="location"]')).toHaveText(/Other/)
+    await expectCenteredInView(page, canvasNode(page, 'Other'))
     await expectNoNotice(page)
   } finally {
     await spade.app.close()

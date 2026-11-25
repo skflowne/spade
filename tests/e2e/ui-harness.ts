@@ -135,16 +135,13 @@ export async function expectClearOfMinimap(page: Page, element: Locator): Promis
 
 type Box = { x: number; y: number; width: number; height: number }
 
-// The part of the canvas no overlay covers, in page coordinates: below the shown breadcrumb and above the shown
-// minimap. Measured from the rendered overlays, independently of how the canvas computes its focus.
+// The part of the canvas no overlay covers, in page coordinates: above the shown minimap. Measured from the
+// rendered overlays, independently of how the canvas computes its focus.
 export async function unobstructedArea(page: Page): Promise<Box> {
   const pane = (await page.getByTestId('canvas').boundingBox())!
-  const breadcrumb = page.getByRole('navigation', { name: 'Current focus' })
   const minimap = page.getByRole('img', { name: 'Minimap' })
-  const bar = (await breadcrumb.count()) > 0 ? await breadcrumb.boundingBox() : null
-  const top = bar ? bar.y + bar.height : pane.y
   const bottom = (await minimap.count()) > 0 ? (await minimap.boundingBox())!.y : pane.y + pane.height
-  return { x: pane.x, y: top, width: pane.width, height: bottom - top }
+  return { x: pane.x, y: pane.y, width: pane.width, height: bottom - pane.y }
 }
 
 // The element's center sits on the center of the unobstructed canvas area, within a few pixels.
