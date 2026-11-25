@@ -790,65 +790,9 @@ legend {
 
 /* --- Canvas --- */
 
-.canvas-frame {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100%;
-}
-
-.canvas-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cr-space-6);
-  min-height: 52px;
-  padding: var(--cr-space-4) var(--cr-space-6);
-  border-bottom: var(--cr-border);
-  background: var(--panel);
-}
-
-.canvas-toolbar__project {
-  display: flex;
-  align-items: baseline;
-  gap: var(--cr-space-5);
-  min-width: 0;
-}
-
-.canvas-toolbar__project h1 {
-  font-size: var(--cr-text-md);
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.canvas-toolbar__project span {
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canvas-toolbar__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--cr-space-2);
-}
-
-.canvas-toolbar__divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 var(--cr-space-4);
-  background: var(--line);
-}
-
-.canvas-toolbar__zoom {
-  min-width: 56px;
-  font-family: var(--mono);
-  font-size: var(--cr-text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
 .canvas-stage {
   display: flex;
+  height: 100%;
   min-height: 0;
 }
 
@@ -1268,6 +1212,19 @@ legend {
   white-space: nowrap;
 }
 
+.cr-menu__item--open {
+  background: var(--panel-2);
+}
+
+.cr-menu__submenu-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  margin-left: auto;
+  padding-left: var(--cr-space-5);
+  color: var(--muted);
+}
+
 .cr-menu__detail {
   flex: none;
   margin-left: auto;
@@ -1370,24 +1327,73 @@ kbd {
   margin-bottom: 0;
 }
 
-/* --- Toolbar additions --- */
+/* --- The canvas's sidebar section and view controls --- */
 
-.canvas-toolbar__controls .cr-icon-button:disabled,
-.canvas-toolbar__controls .cr-icon-button:disabled:hover {
-  border-color: transparent;
-  background: transparent;
-  color: var(--faint);
-  cursor: not-allowed;
+.sidebar__canvas {
+  display: grid;
 }
 
-.canvas-toolbar__toggle[aria-pressed='true'],
-.canvas-toolbar__icon-toggle[aria-pressed='true'] {
+.sidebar__canvas:empty {
+  display: none;
+}
+
+.canvas-sidebar {
+  display: grid;
+  gap: var(--cr-space-2);
+  padding-top: var(--cr-space-4);
+  border-top: var(--cr-border);
+}
+
+.canvas-sidebar .sidebar__heading {
+  padding-top: 0;
+  padding-bottom: var(--cr-space-2);
+}
+
+.canvas-sidebar__entry,
+.shortcuts-help__trigger {
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 var(--cr-space-2);
+}
+
+.shortcuts-help__trigger {
+  justify-content: flex-start;
+}
+
+.canvas-sidebar__entry[aria-pressed='true'],
+.view-controls__toggle[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
 }
 
-.toolbar-count {
+.react-flow__panel.view-controls {
+  /* Its sized box keeps the zoom readout's text changes from re-laying out the canvas, where they
+     would delay the hit-testing of a live web page just activated. */
+  contain: size layout style;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--cr-space-2);
+  border: var(--cr-border);
+  border-radius: var(--cr-radius-control);
+  background: var(--panel);
+  box-shadow: var(--cr-shadow-1);
+}
+
+.view-controls .cr-button {
+  min-height: 26px;
+  padding: 0 var(--cr-space-3);
+}
+
+.view-controls__zoom {
+  min-width: 52px;
+  font-family: var(--mono);
+  font-size: var(--cr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-badge {
   display: inline-grid;
   place-items: center;
   min-width: 18px;
@@ -1404,7 +1410,7 @@ kbd {
   position: relative;
   display: flex;
   align-items: center;
-  margin-left: var(--cr-space-3);
+  margin-bottom: var(--cr-space-2);
 }
 
 .search-box__glyph {
@@ -1416,7 +1422,7 @@ kbd {
 }
 
 .search-box__input.cr-input {
-  width: 210px;
+  width: 100%;
   min-height: 30px;
   padding: 0 56px 0 var(--cr-space-9);
   font-size: var(--cr-text-sm);
@@ -1436,9 +1442,10 @@ kbd {
   display: none;
 }
 
+/* The search box sits low in the sidebar: results open upward, over the canvas when wider than the sidebar. */
 .search-results {
   position: absolute;
-  top: calc(100% + var(--cr-space-2));
+  bottom: calc(100% + var(--cr-space-2));
   left: 0;
   z-index: 40;
   display: grid;
@@ -1509,10 +1516,11 @@ kbd {
   position: relative;
 }
 
+/* Beside the sidebar, over the canvas, its bottom level with the trigger. */
 .shortcuts-help__popover {
   position: absolute;
-  top: calc(100% + var(--cr-space-3));
-  right: 0;
+  bottom: 0;
+  left: calc(100% + var(--cr-space-8));
   z-index: 40;
   display: grid;
   gap: var(--cr-space-5);

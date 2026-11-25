@@ -121,13 +121,13 @@ function ArchivedRow({ entry, now, highlighted }: { entry: ArchivedEntry; now: n
   )
 }
 
-// The archived count, shown on the panel's toolbar toggle.
+// The archived count, shown on the panel's sidebar entry.
 export function ArchivedCount(): React.JSX.Element | null {
   const { canvas } = useCanvasData()
   const count = useMemo(() => archivedEntries(canvasIndex(canvas)).length, [canvas])
   if (count === 0) return null
   return (
-    <span className="toolbar-count" data-testid="archived-count">
+    <span className="count-badge" data-testid="archived-count">
       {count}
     </span>
   )

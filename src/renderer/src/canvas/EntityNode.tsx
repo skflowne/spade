@@ -6,12 +6,12 @@ import type { EntityHost, NodeStatus } from '../entities/types'
 import { useDrawerOpen, useSpadeStore } from '../store/hooks'
 import { DetailList } from '../ui/fields'
 import { MenuButton, type MenuItem } from '../ui/Menu'
-import { usePrompts } from '../ui/prompts'
 import { StatusBadge } from '../ui/StatusBadge'
 import { useAgentChange, useCanvasActions, useCanvasInteraction, useCanvasProject } from './CanvasContext'
-import { archivedEntryOf, newlyArchived } from './model/archivedNodes'
+import { archivedEntryOf } from './model/archivedNodes'
 import { canvasIndex } from './model/canvasIndex'
 import { detailForZoom } from './model/levelOfDetail'
+import { useNodeMenuItems } from './nodeMenu'
 import { RelatedMenu } from './RelatedMenu'
 import type { NodeView } from './viewModel'
 import { icons } from '../ui/icons'
@@ -65,6 +65,8 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
     [actions, store]
   )
 
+  const menuItems = useNodeMenuItems({ record, view, host, resolved })
+
   const Status = resolved.kind === 'ready' ? resolved.renderer.Status : undefined
   const className = [
     'spade-node',
@@ -83,7 +85,18 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
 
   return (
     <>
-      <article className={className} data-testid="canvas-node" data-node-id={id} data-detail={detail} aria-labelledby={titleId}>
+      <article
+        className={className}
+        data-testid="canvas-node"
+        data-node-id={id}
+        data-detail={detail}
+        aria-labelledby={titleId}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (picking) return
+          actions.openContextMenu({ at: { x: event.clientX, y: event.clientY }, label: `Actions for ${record.title}`, items: menuItems() })
+        }}
+      >
         <NodeResizer
           isVisible={!record.collapsed && !picking}
           minWidth={MIN_RESIZE_SIZE.width}
@@ -151,7 +164,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             ) : null}
             {status ? <StatusBadge status={status} /> : null}
           </div>
-          <NodeControls record={record} view={view} host={host} resolved={resolved} />
+          <NodeControls record={record} view={view} menuItems={menuItems} />
         </header>
         {view.parentArchived ? <ParentArchived nodeId={id} /> : null}
         {record.collapsed ? null : (
@@ -236,115 +249,17 @@ function NodeTitle({ id, record }: { id: string; record: CanvasNode }): React.JS
 function NodeControls({
   record,
   view,
-  host,
-  resolved
+  menuItems
 }: {
   record: CanvasNode
   view: NodeView
-  host: EntityHost
-  resolved: ReturnType<typeof resolveEntity>
+  menuItems: () => MenuItem[]
 }): React.JSX.Element {
-  const project = useCanvasProject()
   const actions = useCanvasActions()
-  const store = useSpadeStore()
-  const prompts = usePrompts()
   const nodeId = record.id
   const hasChildren = view.childCount > 0
   const branchHidden = record.branchCollapsed
   const run = (command: Parameters<typeof actions.execute>[0]): void => void actions.execute(command)
-
-  // Archiving is undoable from the confirmation it shows. Undo restores exactly what this archive archived:
-  // nodes in the branch that were archived before stay archived.
-  const archive = async (branch: boolean): Promise<void> => {
-    const archived = newlyArchived(canvasIndex(actions.getCanvas()), nodeId, branch)
-    const response = await actions.execute({ type: branch ? 'archiveBranch' : 'archiveNode', nodeId })
-    if (!response.ok) return
-    const count = archived.length
-    const what = branch ? `the branch “${record.title}” (${count} ${count === 1 ? 'node' : 'nodes'})` : `“${record.title}”`
-    store.inform(`Archived ${what}.`, {
-      label: 'Undo',
-      run: () => {
-        for (const id of archived) void actions.execute({ type: 'restoreNode', nodeId: id })
-      }
-    })
-  }
-
-  const removeNode = async (): Promise<void> => {
-    const canvas = actions.getCanvas()
-    const tree = canvasIndex(canvas).tree
-    const children = tree.childrenOf(nodeId).length
-    const parentId = tree.parentOf(nodeId)
-    const parentTitle = canvas.nodes.find((node) => node.id === parentId)?.title
-    const consequence =
-      children === 0
-        ? 'It has no children.'
-        : `Its ${children} ${children === 1 ? 'child moves' : 'children move'} up to ${parentTitle ?? 'the top level as new roots'}.`
-    const confirmed = await prompts.confirm({
-      title: `Remove ${record.title}?`,
-      message: (
-        <>
-          <p>{consequence}</p>
-          <p>Only SPADE's record of the node is removed. Nothing on disk or in Paseo is deleted.</p>
-        </>
-      ),
-      confirmLabel: 'Remove node',
-      danger: true
-    })
-    if (confirmed) run({ type: 'removeNode', nodeId })
-  }
-
-  const removeBranch = async (): Promise<void> => {
-    const count = canvasIndex(actions.getCanvas()).tree.branchOf(nodeId).length
-    const confirmed = await prompts.confirm({
-      title: `Remove the branch ${record.title}?`,
-      message: (
-        <>
-          <p>
-            {record.title} and everything below it are removed from the canvas: {count} {count === 1 ? 'node' : 'nodes'}.
-          </p>
-          <p>Only SPADE's records are removed. Nothing on disk or in Paseo is deleted.</p>
-        </>
-      ),
-      confirmLabel: 'Remove branch',
-      danger: true
-    })
-    if (confirmed) run({ type: 'removeBranch', nodeId })
-  }
-
-  const items = (): MenuItem[] => {
-    const entityItems: MenuItem[] =
-      resolved.kind === 'ready' && resolved.renderer.menuActions
-        ? resolved.renderer
-            .menuActions({ node: record, config: resolved.config, project, host })
-            .map((action) => ({ label: action.label, onSelect: action.onSelect, disabled: action.disabled, danger: action.danger }))
-        : []
-    return [
-      ...entityItems,
-      ...(entityItems.length > 0 ? (['separator'] as const) : []),
-      { label: 'Spawn connected…', onSelect: () => actions.openCreate({ sourceNodeId: nodeId }) },
-      { label: 'Connect existing…', onSelect: () => void actions.connectExisting(nodeId) },
-      { label: 'Move to…', onSelect: () => actions.openMove(nodeId) },
-      'separator',
-      { label: 'Fit', onSelect: () => actions.focusNode(nodeId, 'fit') },
-      { label: 'Full height', onSelect: () => actions.focusNode(nodeId, 'full-height') },
-      'separator',
-      record.collapsed
-        ? { label: 'Expand node', onSelect: () => run({ type: 'expandNode', nodeId }) }
-        : { label: 'Collapse node', onSelect: () => run({ type: 'collapseNode', nodeId }) },
-      ...(hasChildren
-        ? [
-            branchHidden
-              ? { label: 'Expand branch', onSelect: () => run({ type: 'expandBranch', nodeId }) }
-              : { label: 'Collapse branch', onSelect: () => run({ type: 'collapseBranch', nodeId }) }
-          ]
-        : []),
-      'separator',
-      { label: 'Archive node', onSelect: () => void archive(false) },
-      ...(hasChildren ? [{ label: 'Archive branch', onSelect: () => void archive(true) }] : []),
-      { label: 'Remove node…', onSelect: () => void removeNode(), danger: true },
-      ...(hasChildren ? [{ label: 'Remove branch…', onSelect: () => void removeBranch(), danger: true }] : [])
-    ]
-  }
 
   return (
     <div className="spade-node__controls nodrag">
@@ -375,7 +290,7 @@ function NodeControls({
       >
         {record.collapsed ? <icons.collapsed /> : <icons.expanded />}
       </button>
-      <MenuButton label="Node actions" menuLabel={`Actions for ${record.title}`} className="cr-icon-button" items={items}>
+      <MenuButton label="Node actions" menuLabel={`Actions for ${record.title}`} className="cr-icon-button" items={menuItems}>
         <icons.more />
       </MenuButton>
     </div>

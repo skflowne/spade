@@ -33,14 +33,12 @@ export function ShortcutsHelp(): React.JSX.Element {
       <button
         ref={trigger}
         type="button"
-        className="cr-icon-button"
-        aria-label="Keyboard shortcuts"
-        title="Keyboard shortcuts"
+        className="cr-button cr-button--ghost shortcuts-help__trigger"
         aria-expanded={open}
         aria-controls={popoverId}
         onClick={() => setOpen((current) => !current)}
       >
-        <icons.shortcuts />
+        <icons.shortcuts aria-hidden="true" /> Keyboard shortcuts
       </button>
       {open ? (
         <div id={popoverId} className="shortcuts-help__popover" role="dialog" aria-labelledby={titleId}>

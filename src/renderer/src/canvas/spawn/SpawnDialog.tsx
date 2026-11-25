@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { CanvasCommand, CanvasCommandResponse, NodeSeed } from '@shared/commands'
+import type { Point } from '@shared/domain'
 import { entities, entityRenderers } from '../../entities'
 import type { SpawnRequest } from '../../entities/types'
 import { Dialog } from '../../ui/Dialog'
@@ -8,8 +9,9 @@ import { defaultTargetChoice, spawnCommand, spawnTargetOf, type TargetChoice } f
 import { TargetPicker } from './TargetPicker'
 
 export type SpawnDialogMode =
-  // New node from the toolbar (entityType set, no source) or Spawn connected… from a node (source set).
-  | { kind: 'create'; entityType: string | null; sourceNodeId: string | null }
+  // New node from the canvas menu (entityType and position set, no source: a new tree with its top-left at
+  // the position) or Spawn connected… from a node (source set, placed by the layout).
+  | { kind: 'create'; entityType: string | null; sourceNodeId: string | null; position: Point | null }
   // An entity asked to spawn a node it already described (EntityHost.requestSpawn).
   | { kind: 'seeded'; request: SpawnRequest }
 
@@ -48,11 +50,13 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
         ? `Spawn from ${source.title}`
         : `New ${displayName.toLowerCase()}`
 
+  const position = mode.kind === 'create' ? mode.position : null
+
   const spawn = async (seed: NodeSeed): Promise<void> => {
     const command = spawnCommand({
       canvas: actions.getCanvas(),
       entities,
-      seed,
+      seed: position === null ? seed : { ...seed, position },
       sourceNodeId,
       choice,
       origin: mode.kind === 'seeded' ? mode.request.origin : 'spawned',
@@ -133,14 +137,16 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
           <CreateForm key={entityType} project={project} formId={formId} onSubmit={(seed) => void spawn(seed)} />
         </div>
       ) : null}
-      <TargetPicker
-        canvas={canvas}
-        sourceNodeId={sourceNodeId}
-        entityType={entityType}
-        value={choice}
-        onChange={setChoice}
-        onPickOnCanvas={() => void pickOnCanvas()}
-      />
+      {position === null ? (
+        <TargetPicker
+          canvas={canvas}
+          sourceNodeId={sourceNodeId}
+          entityType={entityType}
+          value={choice}
+          onChange={setChoice}
+          onPickOnCanvas={() => void pickOnCanvas()}
+        />
+      ) : null}
       {failure ? (
         <p className="cr-dialog__failure" role="alert">
           {failure}
