@@ -524,7 +524,10 @@
 <li>Collapsing, hiding, archiving, or removing the active node returns input to the outer canvas.</li>
 <li>Escape that closes a dialog, popover, or menu does not deactivate the node behind it.</li>
 <li>A right-click on a node opens the node's <code>⋯</code> menu at the pointer.</li>
-<li><code>Fit</code>, <code>Full height</code>, and every other focus move center within the canvas area the overview (the view controls, and the minimap when shown) leaves free; <code>Fit all</code> frames the nodes in that area.</li>
+<li>The header holds the icon, the title, which takes all the width the rest leaves, the type, the status, and only these buttons: <code>Focus</code>, <code>Fit</code>, <code>Full height</code>, <code>Restore size</code> once a focus has resized the node, a close button (✕) on agents, and <code>⋯</code>. Related nodes, collapsing and expanding the node or its branch, and every other node action are in <code>⋯</code> and the right-click menu. A node whose branch is collapsed says how many nodes it hides.</li>
+<li><code>Fit</code>, <code>Full height</code>, and every other focus move center the node in whichever free canvas area shows it larger: the full width above the overview (the view controls, and the minimap when shown) or the full height beside it. Only the overview's own corner is kept free, not a band across the canvas. <code>Fit all</code> frames the nodes in the area above the overview.</li>
+<li><code>Focus</code> is readable focus: it resizes the node, through the same canvas commands as a resize by hand, to fill the larger free area less small margins at 100% zoom, keeping its top-left corner. <code>Restore size</code> returns it to the exact rect it had before its first focus. That rect is renderer session state, kept until the app quits and never stored on the node. A collapsed node offers no <code>Focus</code>.</li>
+<li><code>Alt+1</code> (<code>Focus</code>), <code>Alt+2</code> (<code>Fit</code>), <code>Alt+3</code> (<code>Full height</code>), and <code>Alt+0</code> (<code>Restore size</code>) act on the current node, the one last clicked or reached by keyboard. They use the physical digit keys, whatever the layout prints on them.</li>
 <li>A node body that fails recovers when its record changes and offers <code>Retry</code>.</li>
 </ul>
 <h2 id="7-required-initial-entities">7. Required initial entities</h2>
@@ -607,7 +610,8 @@ const defaultConversationExpansion = {
 <ul>
 <li>An agent node's <code>Agents</code> pane, a drawer on the node's right edge that is closed by default, lists its Paseo children and its provider-native sub-agents. A header toggle counts them; header badges show the permission requests, errors, and unseen finished runs of collapsed descendants and open the pane.</li>
 <li>Each Paseo child row shows status, provider, model, mode, and its last error; its permissions are answered and its mode changed in the row. A collapsed child's own children are listed under it.</li>
-<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8), clear of every open drawer, and centers it; <code>Collapse into owner</code> in the expanded node's menu removes it again.</li>
+<li><code>Expand</code> creates a <code>delegated</code> child node placed by the tree layout (§8), clear of every open drawer, and centers it. One click on the expanded node's ✕, or <code>Collapse into owner</code> in its menu, removes the node again without a confirmation; the agent goes back into its owner's list and keeps running, as closing a sub-agent's tab in Paseo leaves it running.</li>
+<li><code>Close agent</code> (the ✕ of an agent with no owner on the canvas, and the menu of any Paseo agent) does what closing an agent's tab does in Paseo: it archives the agent, asking first while it runs, since archiving stops it. Its node leaves the canvas, and an archived child no longer appears in its owner's list. When Paseo cannot archive it, the node stays and the failure is shown.</li>
 <li>The agent/sub-agent structure is a view over Paseo and normal nodes and edges, not a second graph model.</li>
 <li>Provider-native sub-agents have no mode in Paseo. Each entry can open its conversation on demand as a <code>delegated</code> child; they are not placed on the canvas by default.</li>
 </ul>
@@ -828,7 +832,7 @@ const defaultConversationExpansion = {
 <ul>
 <li>One daemon connection with explicit readiness and reconnect. A missing daemon is a normal state that recovers on its own.</li>
 <li>Identify the client with a semver <code>appVersion</code>; a non-semver value hides non-legacy providers from the session.</li>
-<li>Exact agent reads, spawn with caller-selected cwd/provider/model/mode/prompt and an optional durable parent, prompt, interrupt, mode change, archive. The agent service archives an agent only to roll back a spawn whose creation command failed after Paseo created the agent; removing or archiving a node never touches its agent.</li>
+<li>Exact agent reads, spawn with caller-selected cwd/provider/model/mode/prompt and an optional durable parent, prompt, interrupt, mode change, archive. The agent service archives an agent in two cases only: when the user closes it, as closing its tab in Paseo does, and to roll back a spawn whose creation command failed after Paseo created the agent. Removing or archiving a node never touches its agent.</li>
 <li>Durable child identity and parent relations: children are listed on their owner and become <code>delegated</code> <code>child</code> edges only when the user expands them.</li>
 <li>Normalized, bounded timelines that tolerate changed epochs/ranges after a daemon restart.</li>
 <li>Pending permissions presented on the agent node and answered through a generic command.</li>
