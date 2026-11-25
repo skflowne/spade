@@ -241,7 +241,8 @@
 <p>Every project owns exactly one persisted canvas, stored separately in SPADE's application data (§4.7). Nodes, groups, edges, and the viewport belong to one canvas, and no node, edge, or group spans two canvases in v1.</p>
 <ul>
 <li><code>Open project…</code> opens a native Windows folder picker, proposes the folder name as the project name, creates the project and its empty canvas, and switches to it. It is available as an overlay when no project exists and at the top of the sidebar.</li>
-<li>The sidebar lists projects and switches the visible canvas when one is selected. It shows each project's name and running-agent activity, and restores each canvas's last viewport. It is a switcher, not a jump surface within a single canvas.</li>
+<li>The sidebar lists projects and switches the visible canvas when one is selected. It shows each project's name, root path, and running-agent activity, and restores each canvas's last viewport. The canvas itself shows no project name or path.</li>
+<li>Below the project list, the sidebar has a section for the open canvas: node search, the Activity and Archived panel toggles, and the keyboard shortcuts (§12). The canvas renders that section and owns its state.</li>
 <li>Removing a project removes only the SPADE project record and its canvas, never the directory.</li>
 <li>Changing a project's root path is an explicit action; project identity is the SPADE ID, not the path.</li>
 </ul>
@@ -522,7 +523,8 @@
 <ul>
 <li>Collapsing, hiding, archiving, or removing the active node returns input to the outer canvas.</li>
 <li>Escape that closes a dialog, popover, or menu does not deactivate the node behind it.</li>
-<li><code>Fit</code>, <code>Full height</code>, and every other focus move center within the canvas area the minimap leaves free; <code>Fit all</code> frames the nodes in the area the minimap leaves free.</li>
+<li>A right-click on a node opens the node's <code>⋯</code> menu at the pointer.</li>
+<li><code>Fit</code>, <code>Full height</code>, and every other focus move center within the canvas area the overview (the view controls, and the minimap when shown) leaves free; <code>Fit all</code> frames the nodes in that area.</li>
 <li>A node body that fails recovers when its record changes and offers <code>Retry</code>.</li>
 </ul>
 <h2 id="7-required-initial-entities">7. Required initial entities</h2>
@@ -538,7 +540,8 @@
 <li>An agent started by another agent, with <code>spade spawn agent</code> or Paseo's own tools, is Paseo's: it runs where Paseo places it, in its caller's directory, with the mode Paseo gives it. SPADE does not control that mode; it shows it and lets the user change it.</li>
 <li>Can spawn child nodes from any message, artifact, or the generic node chrome, using the tree mechanic (§4.6). The agent itself creates nodes through the agent CLI only when the user asks (§4.6).</li>
 <li>Can attach selected connected nodes as bounded context (§9).</li>
-<li>Each node's conversation UI state (draft, shared-context picks, pending annotations, loaded history, scroll position) survives collapse and level-of-detail changes for the renderer's lifetime.</li>
+<li>Images pasted (Ctrl+V) or dropped into the message box are shown as removable thumbnails above it, next to the shared nodes, and sent with the message as Paseo message images. PNG, JPEG, GIF, and WebP only, at most 3.75 MB each (5 MB once base64-encoded, the strictest per-image limit Claude has, on Amazon Bedrock and Google-managed Vertex) and 10 per message; a file over a limit is refused with the reason. Paseo keeps only a message's text, so the sent message shows its images from the renderer's memory, matched by message ID, until the app restarts.</li>
+<li>Each node's conversation UI state (draft, attached images, shared-context picks, pending annotations, loaded history, scroll position) survives collapse and level-of-detail changes for the renderer's lifetime.</li>
 <li>Conversation text has its own type scale, readable at 100% canvas zoom, and a global text-size setting (small, medium, large, extra large) that resizes every open conversation at once. Canvas chrome keeps its compact size.</li>
 <li>Messages are the primary layer. Tool calls, thinking, and task lists between two messages form one indented, quieter group, so the agent's text reads on its own.</li>
 </ul>
@@ -667,7 +670,8 @@ const defaultConversationExpansion = {
 <li>An agent created from an agent node starts a new tree beside that node: 240 to its right, top-aligned, sliding right past anything in the way.</li>
 <li>Archived nodes reserve no space.</li>
 <li>An open side drawer reserves its footprint beside its node: 360 wide, 6 past the node's right edge, as tall as the node's expanded footprint and at least 320. Later siblings, nodes sliding along a row, and new roots all keep clear of it, whoever spawns them. Which drawers are open is session-only window state; the renderer reports it to the main process, which passes it to placement.</li>
-<li>Centering a new node uses the canvas area the minimap leaves free (§6).</li>
+<li>A node created from the canvas menu (§12) starts a new tree with its top-left at the right-clicked point. That position is the user's (rule 7): placement does not run for it and does not adjust it, even when it overlaps another node.</li>
+<li>Centering a new node uses the canvas area the overview leaves free (§6).</li>
 <li>Closing the spawn dialog while its node is being created does not cancel the creation; the node appears without taking the viewport or focus.</li>
 </ul>
 <h3 id="layout-implementation">Implementation constraint</h3>
@@ -772,6 +776,14 @@ const defaultConversationExpansion = {
 <li>Search nodes by title/type/status within a canvas</li>
 <li>Keyboard navigation between related nodes</li>
 <li>Minimap overview with group colors, nested groups, and node-type icons</li>
+</ul>
+<h3 id="canvas-controls">Canvas controls as built</h3>
+<p>No toolbar sits above the canvas; the canvas fills the window beside the sidebar. Every canvas action is reached from a right-click, the view controls, or the sidebar:</p>
+<ul>
+<li><strong>Canvas menu.</strong> A right-click on empty canvas opens it: <code>New node</code> lists every creatable type and creates the node at the clicked point as a new tree (§8); <code>Back</code> and <code>Forward</code> (also <code>Alt+←</code> and <code>Alt+→</code>); <code>Fit all</code>; <code>Zoom to 100%</code>; <code>Activity</code>; <code>Archived</code>.</li>
+<li><strong>Node menu.</strong> A right-click on a node opens its <code>⋯</code> menu at the pointer (§6).</li>
+<li><strong>View controls.</strong> A strip on top of the minimap: zoom out, zoom to 100% (showing the current zoom), zoom in, <code>Fit all</code>, and the minimap toggle. It stays when the minimap is hidden, so the toggle can bring the minimap back.</li>
+<li><strong>Sidebar.</strong> The open canvas's section holds node search (<code>Ctrl+K</code>), the Activity and Archived panel toggles, and the keyboard shortcuts (§4.3).</li>
 </ul>
 <h3 id="minimap-and-level-of-detail">Minimap and level of detail</h3>
 <p>React Flow's minimap is SVG-only and should show simplified node representations.</p>

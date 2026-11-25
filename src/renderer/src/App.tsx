@@ -31,11 +31,13 @@ function Shell(): React.JSX.Element {
   useEffect(() => {
     document.documentElement.dataset.conversationText = textSize
   }, [textSize])
+  // The sidebar element that shows the open canvas's own section.
+  const [canvasSlot, setCanvasSlot] = useState<HTMLElement | null>(null)
   return (
     <div className="app-shell" data-testid="app-shell">
-      <Sidebar />
+      <Sidebar canvasSlot={setCanvasSlot} />
       <main className="workspace">
-        {project ? <ProjectCanvas key={project.id} project={project} /> : null}
+        {project ? <ProjectCanvas key={project.id} project={project} sidebarSlot={canvasSlot} /> : null}
         {app && app.projects.length === 0 ? <EmptyState /> : null}
         {startupError ? (
           <div className="canvas-loading" role="alert">

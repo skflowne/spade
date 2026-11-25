@@ -16,6 +16,7 @@ import { conversationState } from './conversationState'
 import { Permissions } from './Permissions'
 import { agentStatusOf, lastAssistantExcerpt, promptBlockReason } from './status'
 import { openSubagentNode } from './Subagents'
+import { imageDataUrl, withSentImages, type DraftImage } from './promptImages'
 import { createAnswerSubmitter } from './submission'
 import { useTimeline } from './useTimeline'
 
@@ -53,11 +54,26 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
   latest.current = { blocked, nodeId: node.id }
   const notify = useCallback((message: string) => host.notify(message), [host])
 
-  const prompt = useCallback(async (text: string, contextNodeIds?: string[]): Promise<string | null> => {
+  const [sentImages, setSentImages] = useState(() => conversationState(node.id).sentImages)
+  const prompt = useCallback(async (text: string, contextNodeIds?: string[], images?: readonly DraftImage[]): Promise<string | null> => {
+    const nodeId = latest.current.nodeId
     const result = await window.spadeHost.agents
-      .prompt(latest.current.nodeId, contextNodeIds && contextNodeIds.length > 0 ? { text, contextNodeIds } : { text })
+      .prompt(nodeId, {
+        text,
+        ...(contextNodeIds && contextNodeIds.length > 0 ? { contextNodeIds } : {}),
+        ...(images && images.length > 0 ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {})
+      })
       .catch((reason: unknown) => ({ ok: false as const, error: { code: 'failed', message: String(reason) } }))
-    return result.ok ? null : result.error.message
+    if (!result.ok) return result.error.message
+    if (images && images.length > 0 && typeof result.messageId === 'string') {
+      const state = conversationState(nodeId)
+      state.sentImages = new Map(state.sentImages).set(
+        result.messageId,
+        images.map((image) => ({ source: imageDataUrl(image), mimeType: image.mimeType }))
+      )
+      if (latest.current.nodeId === nodeId) setSentImages(state.sentImages)
+    }
+    return null
   }, [])
 
   const [submitAnswer] = useState(() =>
@@ -109,7 +125,8 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
   }
 
   const running = runtime?.activity === 'running' || runtime?.activity === 'starting'
-  const items = timeline.state?.items ?? []
+  const timelineItems = timeline.state?.items
+  const items = useMemo(() => withSentImages(timelineItems ?? [], sentImages), [timelineItems, sentImages])
   // Provider-native sub-agents have no model or mode to change in Paseo.
   const managed = runtime !== null && node.resourceRef?.kind !== PASEO_PROVIDER_SUBAGENT_KIND ? runtime : null
   const respondToPermission = useCallback(
@@ -150,7 +167,7 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
             nodeId={node.id}
             blocked={blocked}
             running={running}
-            send={(text, contextNodeIds) => prompt(text, contextNodeIds)}
+            send={prompt}
             interrupt={interrupt}
             footer={
               <AgentSettings

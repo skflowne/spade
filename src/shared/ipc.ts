@@ -4,7 +4,8 @@ import type {
   AgentTimelinePage,
   AgentTimelineQuery,
   PaseoConnection,
-  PermissionBehavior
+  PermissionBehavior,
+  PromptInput
 } from './agents'
 import type { ImageSource } from './builtinEntities'
 import type { CanvasCommand, CanvasCommandResponse } from './commands'
@@ -96,7 +97,8 @@ export type SpadeHostBridge = {
     getTimeline(nodeId: string, query?: AgentTimelineQuery): Promise<Result<{ page: AgentTimelinePage }>>
     // Fires when a node's timeline has new or changed items; the listener re-reads the newest page.
     onTimelineChanged(listener: (event: { nodeId: string }) => void): () => void
-    prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }): Promise<Result>
+    // Text may be empty when the prompt carries images. Resolves with the id the message was sent with.
+    prompt(nodeId: string, input: PromptInput): Promise<Result<{ messageId: string }>>
     interrupt(nodeId: string): Promise<Result>
     respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     // Opens a provider-native sub-agent as a delegated child node of its parent agent node.

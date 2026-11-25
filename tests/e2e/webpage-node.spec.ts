@@ -8,7 +8,7 @@ import { PREVIEW_ZOOM_THRESHOLD } from '../../src/renderer/src/canvas/model/leve
 import {
   canvasNode,
   execute,
-  expectClearOfMinimap,
+  expectClearOfOverview,
   fitAll,
   launch,
   nodeBody,
@@ -18,7 +18,9 @@ import {
   readCanvas,
   renderedViewport,
   scratchDirectory,
-  type Spade
+  type Spade,
+  openNewNodeDialog,
+  viewControls
 } from './ui-harness'
 import { failInMain, menuEntry, noticeAlerts } from './entity-harness'
 
@@ -122,10 +124,8 @@ async function launchWithProject(userData?: string): Promise<Spade> {
   return spade
 }
 
-async function createWebPageFromToolbar(page: Page, address: string): Promise<void> {
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Web page' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New web page' })
+async function createWebPageFromCanvasMenu(page: Page, address: string): Promise<void> {
+  const dialog = await openNewNodeDialog(page, 'Web page')
   await dialog.getByLabel('URL', { exact: true }).fill(address)
   await dialog.getByRole('button', { name: 'Create' }).click()
   await expect(dialog).toBeHidden()
@@ -158,7 +158,7 @@ test('a web page node opens, follows navigation, and reopens where the user left
   const spade = await launchWithProject(userData)
   const { app, page } = spade
 
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   await expect(canvasNode(page, title)).toBeVisible()
   await expect(canvasNode(page, title).getByTestId('webpage-guest')).toBeVisible()
@@ -199,7 +199,7 @@ test('a web page node opens, follows navigation, and reopens where the user left
 test('the guest stays live through pan, zoom, resize, and selection', async () => {
   test.setTimeout(90_000)
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await expect.poll(async () => (await guests(app))[0]?.title).toBe('Page A')
@@ -219,7 +219,7 @@ test('the guest stays live through pan, zoom, resize, and selection', async () =
 
   // Zoom out and back in. The page keeps the layout width it has at 100%: it is drawn at its on-screen
   // size with a matching page zoom, not reflowed into a narrower viewport.
-  const toolbar = page.getByRole('toolbar', { name: 'Canvas' })
+  const toolbar = viewControls(page)
   const flowWidth = async (): Promise<number> => {
     const zoom = (await renderedViewport(page)).zoom
     return (await canvasNode(page, title).locator('.webpage__surface').boundingBox())!.width / zoom
@@ -235,7 +235,7 @@ test('the guest stays live through pan, zoom, resize, and selection', async () =
   // Fit all leaves the node clear of the minimap; select it, then resize it from its bottom-right grip.
   await fitAll(page)
   const node = canvasNode(page, title)
-  await expectClearOfMinimap(page, node)
+  await expectClearOfOverview(page, node)
   await nodeHeader(page, title).click()
   const nodeBox = (await node.boundingBox())!
   const grip = (await page.locator('.react-flow__resize-control.handle.bottom.right').boundingBox())!
@@ -262,7 +262,7 @@ test('the guest stays live through pan, zoom, resize, and selection', async () =
 test('a page mounts its guest only once it comes into view', async () => {
   const userData = await scratchDirectory(scratch, 'user-data')
   const first = await launchWithProject(userData)
-  await createWebPageFromToolbar(first.page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(first.page, `${origin}/a`)
   await guestAt(first.app, `${origin}/a`)
   const moved = await first.page.evaluate(async () => {
     const host = (window as unknown as { spadeHost: import('../../src/shared/ipc').SpadeHostBridge }).spadeHost
@@ -322,7 +322,7 @@ test('a canvas keeps at most twelve live pages, and activating a paused page bri
 
 test('popups navigate the same guest and open no window', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const guest = await guestAt(app, `${origin}/a`)
 
   await inGuest(app, guest.id, `window.open('/b', '_blank'); true`)
@@ -339,7 +339,7 @@ test('popups navigate the same guest and open no window', async () => {
 
 test('the node menu reloads a live page and reports failed actions as notices', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await expect.poll(async () => (await guests(app))[0]?.title).toBe('Page A')
@@ -356,7 +356,7 @@ test('the node menu reloads a live page and reports failed actions as notices', 
 
 test('collapsing unmounts the guest and expanding restores the page', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await inGuest(app, guest.id, `document.getElementById('to-b').click()`)
@@ -379,14 +379,14 @@ test('collapsing unmounts the guest and expanding restores the page', async () =
 
 test('zooming out to the preview level unmounts the guest and zooming back in restores the page', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await inGuest(app, guest.id, `document.getElementById('to-b').click()`)
   await guestAt(app, `${origin}/b`)
   await expect(nodeHeader(page, title).getByText('Page B')).toBeVisible()
 
-  const toolbar = page.getByRole('toolbar', { name: 'Canvas' })
+  const toolbar = viewControls(page)
   while ((await renderedViewport(page)).zoom >= PREVIEW_ZOOM_THRESHOLD) {
     await toolbar.getByRole('button', { name: 'Zoom out' }).click()
   }
@@ -412,7 +412,7 @@ test('zooming out to the preview level unmounts the guest and zooming back in re
 
 test('the page zoom follows the canvas zoom once it settles, not on every frame', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await expect.poll(async () => (await guests(app))[0]?.title).toBe('Page A')
@@ -458,7 +458,7 @@ test('the page zoom follows the canvas zoom once it settles, not on every frame'
 test('the inactive page leaves wheel to the canvas; the active page takes wheel and keys until Escape', async () => {
   test.setTimeout(60_000)
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await expect.poll(async () => (await guests(app))[0]?.title).toBe('Page A')
@@ -502,7 +502,7 @@ test('the inactive page leaves wheel to the canvas; the active page takes wheel 
 
 test('an address set elsewhere while the page is still loading replaces that load for good', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/slow`)
+  await createWebPageFromCanvasMenu(page, `${origin}/slow`)
   await expect.poll(async () => (await guests(app)).length).toBe(1)
 
   await setUrlElsewhere(page, `${origin}/b`)
@@ -517,7 +517,7 @@ test('an address set elsewhere while the page is still loading replaces that loa
 
 test('a page that never answers can be stopped, and the address bar replaces it', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/hang`)
+  await createWebPageFromCanvasMenu(page, `${origin}/hang`)
   const title = hostTitle()
   await expect.poll(async () => (await guests(app)).length).toBe(1)
 
@@ -541,7 +541,7 @@ async function crash(app: ElectronApplication, guestId: number): Promise<void> {
 
 test('a crashed page shows the failure, and Reload brings back a fresh page where it was', async () => {
   const { app, page } = await launchWithProject()
-  await createWebPageFromToolbar(page, `${origin}/a`)
+  await createWebPageFromCanvasMenu(page, `${origin}/a`)
   const title = hostTitle()
   const guest = await guestAt(app, `${origin}/a`)
   await inGuest(app, guest.id, `document.getElementById('to-b').click()`)
@@ -574,7 +574,7 @@ test('a page that fails to load shows the failure with Retry', async () => {
   const port = (closed.address() as AddressInfo).port
   await new Promise<void>((resolve) => closed.close(() => resolve()))
 
-  await createWebPageFromToolbar(page, `127.0.0.1:${port}/nothing`)
+  await createWebPageFromCanvasMenu(page, `127.0.0.1:${port}/nothing`)
   const title = `127.0.0.1:${port}`
   const failure = canvasNode(page, title).getByTestId('webpage-failure')
   await expect(failure).toBeVisible()

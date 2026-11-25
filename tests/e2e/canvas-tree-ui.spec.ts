@@ -7,8 +7,10 @@ import { installAgentScript, setProviders } from './agent-harness'
 import {
   bodyRenders,
   canvasNode,
+  canvasSidebar,
   countBodyRenders,
-  createNoteFromToolbar,
+  createNoteFromCanvasMenu,
+  emptyCanvasSpot,
   execute,
   expectCenteredInView,
   expectNoNotice,
@@ -20,6 +22,8 @@ import {
   nodeHeader,
   nodeIdByTitle,
   nodeMenu,
+  openCanvasMenu,
+  openNewNodeDialog,
   openProjectFromSidebar,
   readCanvas,
   releaseCanvasCommands,
@@ -95,7 +99,7 @@ test('spawns nodes with every target choice, readable and without overlap, and n
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Root A', body: 'The first tree' })
+    await createNoteFromCanvasMenu(page, { title: 'Root A', body: 'The first tree' })
 
     // A user-initiated spawn centers the new node at 100%, in the area the minimap leaves free.
     await spawnFrom(page, 'Root A', 'Child 1')
@@ -156,7 +160,9 @@ test('spawns nodes with every target choice, readable and without overlap, and n
     ]) {
       await spawnFrom(page, source, title)
     }
-    await createNoteFromToolbar(page, { title: 'Root C' })
+    await spawnFrom(page, 'Child 2', 'Root C', async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Start a new tree' }).check()
+    })
     for (const title of ['Extra 8', 'Extra 9', 'Extra 10']) await spawnFrom(page, 'Root C', title)
 
     // Every node is readable at 100% and no two rendered nodes overlap.
@@ -291,11 +297,69 @@ test('carries a whole branch through an Alt+drag even when a node in it changes 
   }
 })
 
+test('creates a node at the right-clicked point as a new tree, and opens the menu of a right-clicked node at the cursor', async () => {
+  const spade = await launchWithProject()
+  const { page } = spade
+  try {
+    // Nothing sits between the top of the window and the canvas.
+    expect((await page.getByTestId('canvas').boundingBox())!.y).toBe((await page.getByRole('main').boundingBox())!.y)
+
+    await seedNote(page, 'Existing')
+    await fitAll(page)
+    const at = await emptyCanvasSpot(page)
+    const viewport = await renderedViewport(page)
+    const expected = { x: (at.x - viewport.x) / viewport.zoom, y: (at.y - viewport.y) / viewport.zoom }
+
+    // The submenu opens and closes from the keyboard.
+    const menu = await openCanvasMenu(page, at)
+    await expect(menu.getByRole('menuitem', { name: 'New node' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    const types = page.getByRole('menu', { name: 'New node' })
+    await expect(types.getByRole('menuitem').first()).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(types).toBeHidden()
+    await expect(menu.getByRole('menuitem', { name: 'New node' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+
+    // The node starts a new tree with its top-left at the clicked point: there is no target to choose.
+    const dialog = await openNewNodeDialog(page, 'Note', at)
+    await expect(dialog.getByRole('radio', { name: 'Start a new tree' })).toHaveCount(0)
+    await dialog.getByLabel('Title', { exact: true }).fill('Clicked')
+    await dialog.getByRole('button', { name: 'Create' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(canvasNode(page, 'Clicked')).toBeVisible()
+    const created = (await readCanvas(page)).nodes.find((node) => node.title === 'Clicked')!
+    expect(Math.abs(created.position.x - expected.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(created.position.y - expected.y)).toBeLessThanOrEqual(1)
+    expect(await parentTitleOf(page, 'Clicked')).toBeNull()
+
+    // A right-click on a node opens its ⋯ menu at the pointer.
+    await canvasNode(page, 'Clicked').getByRole('button', { name: 'Node actions' }).click()
+    const actions = page.getByRole('menu', { name: 'Actions for Clicked' })
+    const items = await actions.getByRole('menuitem').allInnerTexts()
+    await page.keyboard.press('Escape')
+    await expect(actions).toBeHidden()
+    const header = (await nodeHeader(page, 'Clicked').boundingBox())!
+    const pointer = { x: header.x + 40, y: header.y + header.height / 2 }
+    await page.mouse.click(pointer.x, pointer.y, { button: 'right' })
+    await expect(actions).toBeVisible()
+    expect(await actions.getByRole('menuitem').allInnerTexts()).toEqual(items)
+    const shown = (await actions.boundingBox())!
+    expect(Math.abs(shown.x - pointer.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(shown.y - pointer.y)).toBeLessThanOrEqual(1)
+    await actions.getByRole('menuitem', { name: 'Collapse node' }).click()
+    await expect.poll(async () => (await readCanvas(page)).nodes.find((node) => node.title === 'Clicked')!.collapsed).toBe(true)
+  } finally {
+    await spade.app.close()
+  }
+})
+
 test('zooms the canvas over chrome and inactive bodies, and gives an activated body its own input', async () => {
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Scratch', body: 'Draft' })
+    await createNoteFromCanvasMenu(page, { title: 'Scratch', body: 'Draft' })
     const body = nodeBody(page, 'Scratch')
 
     const zoomBefore = (await renderedViewport(page)).zoom
@@ -339,7 +403,7 @@ test('zooms the canvas over chrome and inactive bodies, and gives an activated b
     await page.keyboard.press('Escape')
     await expect(move).toBeHidden()
     await expect(body).toHaveAttribute('data-active', 'true')
-    await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeHidden()
@@ -566,7 +630,7 @@ test('keeps a resized node across a relaunch and shows external commands without
   const first = await launchWithProject(userData)
   try {
     const { page } = first
-    await createNoteFromToolbar(page, { title: 'Sized' })
+    await createNoteFromCanvasMenu(page, { title: 'Sized' })
     await page.getByRole('button', { name: 'Zoom to 100%' }).click()
     const node = canvasNode(page, 'Sized')
     await node.hover()
@@ -648,12 +712,8 @@ test('lets a slow creation finish after its dialog is closed, without taking a l
   const spade = await launchWithProject()
   const { page, app } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Anchor' })
-    const newNote = async (): Promise<ReturnType<Page['getByRole']>> => {
-      await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-      await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Note' }).click()
-      return page.getByRole('dialog', { name: 'New note' })
-    }
+    await createNoteFromCanvasMenu(page, { title: 'Anchor' })
+    const newNote = (): Promise<ReturnType<Page['getByRole']>> => openNewNodeDialog(page, 'Note')
 
     await holdCanvasCommands(app, { type: 'startTree', node: { title: 'Slow' } })
     const slow = await newNote()
@@ -695,9 +755,7 @@ test('shows a failed creation in the dialog and as a dismissible notice', async 
         { id: 'claude', label: 'Claude', available: true, status: 'ready', error: null, models: [], modes: [], defaultModeId: null }
       ]
     })
-    await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-    await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-    const dialog = page.getByRole('dialog', { name: 'New agent' })
+    const dialog = await openNewNodeDialog(page, 'Agent')
     await expect(dialog.getByLabel('Provider', { exact: true })).toHaveValue('claude')
     await dialog.getByLabel('Prompt', { exact: true }).fill('Plan the work')
     await dialog.getByRole('button', { name: 'Create' }).click()

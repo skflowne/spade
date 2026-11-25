@@ -633,7 +633,9 @@ test('lists managed children only by their durable parent label, across pages an
 test('prompts, interrupts, changes the mode, model and thinking, answers permissions, and archives through the daemon', async () => {
   const { adapter, driver } = await connectedAdapter()
 
-  await adapter.sendPrompt('agent-1', 'Continue.')
+  const messageId = await adapter.sendPrompt('agent-1', 'Continue.')
+  const image = { data: 'iVBORw0KGgo=', mimeType: 'image/png' }
+  const withImage = await adapter.sendPrompt('agent-1', 'See this.', [image])
   await adapter.interrupt('agent-1')
   await adapter.setAgentMode('agent-1', 'acceptEdits')
   await adapter.setAgentModel('agent-1', 'claude-sonnet-4-5')
@@ -642,7 +644,12 @@ test('prompts, interrupts, changes the mode, model and thinking, answers permiss
   await adapter.respondToPermission('agent-1', 'perm-2', 'deny')
   const archivedAt = await adapter.archiveAgent('agent-1')
 
-  expect(driver.callsOf('sendAgentMessage')).toEqual([['agent-1', 'Continue.']])
+  // The message id comes back as the user message's clientMessageId; each send has its own.
+  expect(messageId).not.toBe(withImage)
+  expect(driver.callsOf('sendAgentMessage')).toEqual([
+    ['agent-1', 'Continue.', { messageId }],
+    ['agent-1', 'See this.', { messageId: withImage, images: [image] }]
+  ])
   expect(driver.callsOf('cancelAgent')).toEqual([['agent-1']])
   expect(driver.callsOf('setAgentMode')).toEqual([['agent-1', 'acceptEdits']])
   expect(driver.callsOf('setAgentModel')).toEqual([['agent-1', 'claude-sonnet-4-5']])

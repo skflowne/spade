@@ -21,7 +21,7 @@ const cases: Case[] = [
   {
     name: 'user message',
     item: { type: 'user_message', text: 'Build the first version.', messageId: 'm-1', clientMessageId: 'c-1' },
-    expected: { kind: 'user-message', text: 'Build the first version.', images: [], sender: null }
+    expected: { kind: 'user-message', text: 'Build the first version.', images: [], sender: null, messageId: 'c-1' }
   },
   {
     name: 'prompt sent by another agent',
@@ -42,7 +42,8 @@ const cases: Case[] = [
       kind: 'user-message',
       text: 'Create ok.txt, then reply OK.',
       images: [],
-      sender: { agentId: 'parent-agent', title: 'Validation root' }
+      sender: { agentId: 'parent-agent', title: 'Validation root' },
+      messageId: null
     }
   },
   {

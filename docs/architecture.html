@@ -209,10 +209,10 @@
 <p>Projects, trees, and automatic placement are implemented. Group containers are the next brick (B6) and remain planned.</p>
 <ul>
 <li>Each project owns one canvas, which is the authoritative spatial surface for its nodes and edges. No record spans two canvases.</li>
-<li>The sidebar is a derived project list and canvas switcher with running-agent and attention counts. It owns no state beyond the selected project.</li>
+<li>The sidebar is a derived project list and canvas switcher with running-agent and attention counts. It owns no state beyond the selected project. The open canvas renders its own section into a slot in the sidebar (search, side panel toggles, keyboard shortcuts) and keeps that section's state.</li>
 <li>Structure is a forest of <code>child</code> edges; a branch is a derived view of one node and its descendants. One generic tree mechanic in <code>src/shared/tree.ts</code> serves every node type, including agents and sub-agents.</li>
 <li>Agents read the graph, and change it when the user asks, through the same commands as the user, via the <code>spade</code> CLI taught by a skill, not MCP. When an agent names no target, a spawned node becomes a child of the agent's own node, or of its nearest expanded owner's node while it is collapsed.</li>
-<li>Automatic placement of new nodes is one pure shared function that never overlaps nodes or their open side drawers and never moves existing nodes. Open drawers are renderer session state; the window reports them to the gateway, which hands them to placement with every command.</li>
+<li>Automatic placement of new nodes is one pure shared function that never overlaps nodes or their open side drawers and never moves existing nodes. Open drawers are renderer session state; the window reports them to the gateway, which hands them to placement with every command. A node the user creates at a right-clicked point carries that position in its creation command, and placement does not run for it.</li>
 <li>Node chrome and inactive node bodies keep canvas pan and zoom; a body captures wheel and pointer input only after the user activates it, until Escape, a click elsewhere, or the node is collapsed, hidden, archived, or removed. The wrapper marks an active body <code>nodrag nowheel nopan</code>, so React Flow ignores the wheel, pinch, and drags there; an image body then zooms and pans its image.</li>
 <li><strong>Planned (B6):</strong> a shared Group container that owns child bounds, nesting, movement, navigation gutters, and <code>Fit</code> / <code>Full height</code> for groups within one canvas. Group membership will be explicit; overlapping a group never changes it. There is no Project container and groups never separate projects.</li>
 </ul>
@@ -424,7 +424,7 @@
 <li>The generic canvas owns node position, size, selection, connections, lifecycle, and viewport navigation. Groups will add containment and nesting.</li>
 <li>Node chrome and non-interactive surfaces never trap canvas zoom-in/out; interactive content captures input only while active. Groups will preserve navigation gutters between children.</li>
 <li>Group will own reusable containment geometry as a visual hull; a project is a root directory with its own canvas, not a container.</li>
-<li>The sidebar reads shared records and agent runtimes to switch canvases; it does not own a parallel navigation or persistence model.</li>
+<li>The sidebar reads shared records and agent runtimes to switch canvases; it does not own a parallel navigation or persistence model. The canvas section inside it belongs to the canvas.</li>
 <li>An entity renderer owns only the content and actions specific to its node type. Tree behavior and placement never depend on the entity type.</li>
 <li>Shared records and the command set in <code>src/shared</code> are the common contract across the renderer, the main process, and the CLI.</li>
 <li>Every canvas change from the user, an agent, or reconciliation goes through the workspace gateway, with its actor.</li>

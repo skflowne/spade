@@ -247,7 +247,9 @@ export class FakeAgentService implements AgentService {
     return { nodeId, epoch: null, items: [], olderCursor: null }
   }
 
-  async prompt(): Promise<void> {}
+  async prompt(): Promise<{ messageId: string }> {
+    return { messageId: 'message-1' }
+  }
   async interrupt(): Promise<void> {}
   async respondToPermission(): Promise<void> {}
   async respondToAgentPermission(): Promise<void> {}
