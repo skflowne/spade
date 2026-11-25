@@ -17,6 +17,8 @@ import {
   remainingDraft
 } from '../../src/renderer/src/entities/agent/conversationState'
 import { createAnswerSubmitter, formatSubmission } from '../../src/renderer/src/entities/agent/submission'
+import { TOO_MANY_IMAGES, admitImages, imageDataUrl, withSentImages } from '../../src/renderer/src/entities/agent/promptImages'
+import { PROMPT_IMAGE_BYTE_LIMIT, PROMPT_IMAGE_COUNT_LIMIT } from '../../src/shared/agents'
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
 import type { AgentProviderInfo, AgentRuntime, AgentTurn, ChildAgentInfo } from '../../src/shared/agents'
 import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
@@ -782,7 +784,7 @@ test.describe('remembered conversation state', () => {
 test.describe('conversation layers', () => {
   const thinking = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text: id })
   const todo = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: [] })
-  const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null })
+  const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null, messageId: null })
   const error = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'error', message: id })
   const shape = (items: ConversationItem[]) =>
     conversationRows(items).map((row) =>
@@ -812,5 +814,46 @@ test.describe('conversation layers', () => {
     const after = conversationRows([user('u1'), tool('r1', 'read'), tool('s1', 'shell')])
     expect(before[1]).toMatchObject({ kind: 'steps', id: 'r1' })
     expect(after[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+  })
+})
+
+test.describe('images sent with a prompt', () => {
+  const file = (name: string, type: string, size: number) => ({ name, type, size })
+
+  test('pasted or dropped files are attached within the type, size, and count limits, saying why others are not', () => {
+    const shot = file('shot.png', 'image/png', 1000)
+    expect(admitImages([shot, file('a.webp', 'image/webp', PROMPT_IMAGE_BYTE_LIMIT)], 0)).toEqual({
+      accepted: [shot, file('a.webp', 'image/webp', PROMPT_IMAGE_BYTE_LIMIT)],
+      problems: []
+    })
+    const { accepted, problems } = admitImages(
+      [file('icon.svg', 'image/svg+xml', 10), file('huge.jpg', 'image/jpeg', 6 * 1024 * 1024), shot, file('', 'image/bmp', 10)],
+      0
+    )
+    expect(accepted).toEqual([shot])
+    expect(problems).toEqual([
+      'icon.svg is not a PNG, JPEG, GIF, or WebP image.',
+      'huge.jpg is 6 MB; an image can be at most 3.75 MB.',
+      'The image is not a PNG, JPEG, GIF, or WebP image.'
+    ])
+    const many = Array.from({ length: 4 }, (_, index) => file(`${index}.png`, 'image/png', 10))
+    expect(admitImages(many, PROMPT_IMAGE_COUNT_LIMIT - 2)).toEqual({ accepted: many.slice(0, 2), problems: [TOO_MANY_IMAGES] })
+  })
+
+  test('the user’s own messages get back the images sent with them, matched by message id', () => {
+    const sentItem = (id: string, messageId: string | null): ConversationItem =>
+      ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null, messageId })
+    const items = [sentItem('u1', 'm-1'), message('a1', 'Seen'), sentItem('u2', 'm-2'), sentItem('u3', null)]
+    expect(withSentImages(items, new Map())).toBe(items)
+    const image = { source: imageDataUrl({ data: 'iVBORw0KGgo=', mimeType: 'image/png' }), mimeType: 'image/png' }
+    expect(image.source).toBe('data:image/png;base64,iVBORw0KGgo=')
+    const sent = new Map([['m-1', [image]]])
+    const shown = withSentImages(items, sent)
+    expect(shown[0]).toMatchObject({ id: 'u1', images: [image] })
+    expect(shown.slice(1)).toEqual(items.slice(1))
+    expect(shown[1]).toBe(items[1])
+    // The same timeline item keeps one rendered object, so it does not render again.
+    expect(withSentImages([...items], sent)[0]).toBe(shown[0])
+    expect(withSentImages(items, new Map([['m-9', [image]]]))).toBe(items)
   })
 })

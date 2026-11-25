@@ -1,6 +1,7 @@
 // The single boundary between SPADE and Paseo. The confined internal DaemonClient import is allowed
 // only in this directory: the public facade cannot share one connection across agents, timelines,
 // provider sub-agents, and event observations.
+import { randomUUID } from 'node:crypto'
 import {
   DaemonClient,
   DaemonConnectionError,
@@ -16,6 +17,7 @@ import {
   type PaseoConnection,
   type PaseoConnectionState,
   type PermissionBehavior,
+  type PromptImage,
   type ProviderSubagentInfo
 } from '../../shared/agents'
 import { normalizeTimeline, type PaseoTimelineRow } from './normalizeTimeline'
@@ -373,8 +375,15 @@ export class PaseoAdapter {
     return [...children.values()]
   }
 
-  async sendPrompt(agentId: string, text: string): Promise<void> {
-    await this.requireDriver().sendAgentMessage(agentId, text)
+  // Resolves with the message id, which comes back as the user message's `clientMessageId`. Paseo's timeline
+  // keeps only the text: the images reach the provider but are not echoed.
+  async sendPrompt(agentId: string, text: string, images: readonly PromptImage[] = []): Promise<string> {
+    const messageId = randomUUID()
+    await this.requireDriver().sendAgentMessage(agentId, text, {
+      messageId,
+      ...(images.length > 0 ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {})
+    })
+    return messageId
   }
 
   async interrupt(agentId: string): Promise<void> {

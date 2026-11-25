@@ -29,7 +29,7 @@ export const ConversationItemView = memo(function ConversationItemView({ item }:
           <BoundedText className="agent-message__text">
             <LinkedText text={item.text} />
           </BoundedText>
-          <ItemImages images={item.images} />
+          <ItemImages images={item.images} label={item.sender ? 'Image from the agent' : 'Image you sent'} />
         </article>
       )
     case 'assistant-message':
@@ -371,7 +371,13 @@ function linesBelowEdge(element: HTMLElement, total: number | undefined): number
   return hidden > 0 ? hidden : null
 }
 
-export function ItemImages({ images }: { images: readonly ConversationImage[] }): React.JSX.Element | null {
+export function ItemImages({
+  images,
+  label = 'Image from the agent'
+}: {
+  images: readonly ConversationImage[]
+  label?: string
+}): React.JSX.Element | null {
   const { onArtifact, resolveImage, openInlineImage } = useArtifacts()
   if (images.length === 0) return null
   return (
@@ -383,7 +389,7 @@ export function ItemImages({ images }: { images: readonly ConversationImage[] })
             type="button"
             className="rich-image rich-image--interactive"
             data-artifact-kind="image"
-            aria-label="Image from the agent"
+            aria-label={label}
             onClick={(event) => openInlineImage(image.source, event.currentTarget)}
           >
             <img src={image.source} alt="" draggable={false} />

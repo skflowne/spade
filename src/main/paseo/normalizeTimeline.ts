@@ -58,8 +58,15 @@ export function normalizeTimelineItem(value: unknown, id: string, timestamp: str
   const item: Item = isRecord(value) ? value : { type: typeof value }
   switch (item.type) {
     case 'user_message':
-      // Paseo 0.17 timelines carry no message images; `images` stays empty until they do.
-      return { ...base, kind: 'user-message', text: messageText(item.text), images: [], sender: null }
+      // Paseo keeps only a message's text; the renderer shows the images it sent by `messageId`.
+      return {
+        ...base,
+        kind: 'user-message',
+        text: messageText(item.text),
+        images: [],
+        sender: null,
+        messageId: typeof item.clientMessageId === 'string' && item.clientMessageId ? item.clientMessageId : null
+      }
     case 'assistant_message':
       return { ...base, kind: 'assistant-message', text: messageText(item.text), images: [] }
     case 'reasoning':
@@ -74,7 +81,8 @@ export function normalizeTimelineItem(value: unknown, id: string, timestamp: str
           kind: 'user-message',
           text: messageText(agentMessage.text),
           images: [],
-          sender: { agentId: sender.id, title: typeof sender.title === 'string' ? sender.title : null }
+          sender: { agentId: sender.id, title: typeof sender.title === 'string' ? sender.title : null },
+          messageId: null
         }
       }
       return { ...base, ...toolCall(item) }

@@ -36,8 +36,10 @@ import {
   renderedViewport,
   scratchDirectory,
   selectedProjectId,
+  openNewNodeDialog,
   unobstructedArea,
   updateSettings,
+  viewControls,
   type Spade
 } from './ui-harness'
 
@@ -250,9 +252,7 @@ test('the spawn form lists Paseo providers, explains an unreachable Paseo, and r
   const { page, app } = session
   try {
     const openForm = async (): Promise<Locator> => {
-      await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-      await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-      return page.getByRole('dialog', { name: 'New agent' })
+      return openNewNodeDialog(page, 'Agent')
     }
     let dialog = await openForm()
     await expect(dialog.getByRole('alert')).toContainText('Paseo is disabled for this session')
@@ -661,7 +661,7 @@ test('collapsing or zooming out keeps the draft, shared context, annotations, hi
     await execute(page, { type: 'expandNode', nodeId })
     await remembered()
 
-    const toolbar = page.getByRole('toolbar', { name: 'Canvas' })
+    const toolbar = viewControls(page)
     const zoom = async (direction: 'out' | 'in'): Promise<void> => {
       while (direction === 'out' ? (await renderedViewport(page)).zoom >= PREVIEW_ZOOM_THRESHOLD : (await renderedViewport(page)).zoom < PREVIEW_ZOOM_THRESHOLD) {
         await toolbar.getByRole('button', { name: direction === 'out' ? 'Zoom out' : 'Zoom in' }).click()
@@ -823,6 +823,78 @@ test('permissions, prompts with shared context, interrupting, and provider sub-a
 
     await nodeMenu(page, 'Agent', 'Copy agent id')
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('fake-1')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a screenshot pasted or an image dropped into the message box is sent with the prompt and shown in the sent message', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session)
+    await showAgent(session, nodeId, [items.user('u0', 'Start')])
+    const body = await activate(page, 'Agent')
+    const input = body.getByRole('textbox', { name: 'Message' })
+    const attached = body.getByRole('list', { name: 'Images for the agent' })
+
+    // A screenshot on the system clipboard, pasted with Ctrl+V.
+    const screenshot = png(48, 32)
+    await app.evaluate(({ clipboard, nativeImage }, data) => clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(data, 'base64'))), screenshot.toString('base64'))
+    await input.focus()
+    await page.keyboard.press('Control+V')
+    await expect(attached.getByRole('listitem')).toHaveCount(1)
+    await expect(attached.getByRole('img', { name: 'image.png' })).toHaveJSProperty('naturalWidth', 48)
+    await expect(input).toHaveValue('')
+
+    // Dropped files: an image is attached; one too large and one of another type are refused, saying why.
+    const drop = (files: Array<{ name: string; type: string; base64?: string; size?: number }>): Promise<void> =>
+      body.locator('.agent-composer').evaluate((composer, files) => {
+        const transfer = new DataTransfer()
+        for (const file of files) {
+          const bytes = file.base64 ? Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0)) : new Uint8Array(file.size ?? 0)
+          transfer.items.add(new File([bytes], file.name, { type: file.type }))
+        }
+        for (const type of ['dragenter', 'dragover', 'drop']) {
+          composer.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }))
+        }
+      }, files)
+    await drop([
+      { name: 'diagram.png', type: 'image/png', base64: png(20, 20).toString('base64') },
+      { name: 'huge.png', type: 'image/png', size: 4 * 1024 * 1024 },
+      { name: 'notes.txt', type: 'text/plain', size: 10 }
+    ])
+    await expect(attached.getByRole('listitem')).toHaveCount(2)
+    await expect(body.getByRole('alert')).toHaveText(
+      'Could not attach: huge.png is 4 MB; an image can be at most 3.75 MB. notes.txt is not a PNG, JPEG, GIF, or WebP image.'
+    )
+    await expect(attached.getByRole('img', { name: 'diagram.png' })).toBeVisible()
+
+    // Each thumbnail can be removed before sending.
+    await attached.getByRole('button', { name: 'Remove image 2: diagram.png' }).click()
+    await expect(attached.getByRole('listitem')).toHaveCount(1)
+
+    await setReply(app, 'agents.prompt', { ok: true, messageId: 'message-1' })
+    await input.fill('What is wrong here?')
+    await input.press('Enter')
+    await expect.poll(async () => (await agentCalls(app, 'agents.prompt')).length).toBe(1)
+    const [[sentTo, sent]] = (await agentCalls(app, 'agents.prompt')) as Array<[string, { text: string; images: Array<{ data: string; mimeType: string }> }]>
+    expect(sentTo).toBe(nodeId)
+    expect(sent.text).toBe('What is wrong here?')
+    expect(sent.images).toHaveLength(1)
+    expect(sent.images[0].mimeType).toBe('image/png')
+    expect(Buffer.from(sent.images[0].data, 'base64').subarray(0, 8)).toEqual(screenshot.subarray(0, 8))
+    await expect(attached).toHaveCount(0)
+    await expect(input).toHaveValue('')
+
+    // Paseo echoes only the text; the message the user sent shows the image again by its message id.
+    await setTimeline(app, nodeId, {
+      epoch: 'e1',
+      items: [items.user('u0', 'Start'), items.user('u1', 'What is wrong here?', null, 'message-1')],
+      olderCursor: null
+    })
+    const message = conversation(page, 'Agent').getByRole('article', { name: 'Your message' }).filter({ hasText: 'What is wrong here?' })
+    await expect(message.getByRole('button', { name: 'Image you sent' }).locator('img')).toHaveJSProperty('naturalWidth', 48)
   } finally {
     await app.close()
   }

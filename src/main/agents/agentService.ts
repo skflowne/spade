@@ -21,6 +21,7 @@ import type {
   ChildAgentInfo,
   PaseoConnection,
   PermissionBehavior,
+  PromptInput,
   ProviderSubagentInfo
 } from '../../shared/agents'
 import { AGENT_ENTITY, PASEO_AGENT_KIND, agentEntity, type AgentConfig } from '../../shared/builtinEntities'
@@ -392,10 +393,11 @@ class PaseoAgentService implements SpadeAgentService {
   }
 
   // The user's composer. Agents message each other with Paseo's own tools.
-  async prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }): Promise<void> {
+  async prompt(nodeId: string, input: PromptInput): Promise<{ messageId: string }> {
     const { projectId, agentId } = await this.requireManagedAgent(nodeId, 'prompted')
-    if (typeof input.text !== 'string' || input.text.trim().length === 0) {
-      throw new AgentServiceError('invalid-argument', 'A prompt needs text.')
+    const images = input.images ?? []
+    if (typeof input.text !== 'string' || (input.text.trim().length === 0 && images.length === 0)) {
+      throw new AgentServiceError('invalid-argument', 'A prompt needs text or an image.')
     }
     let message = input.text
     const contextNodeIds = input.contextNodeIds ?? []
@@ -408,8 +410,9 @@ class PaseoAgentService implements SpadeAgentService {
       const block = formatAgentContext(buildAgentContext(canvas, this.entities, nodeId, contextNodeIds))
       if (block) message = `${message}\n\n${block}`
     }
-    await callPaseo('send the prompt', () => this.paseo.sendPrompt(agentId, message))
+    const messageId = await callPaseo('send the prompt', () => this.paseo.sendPrompt(agentId, message, images))
     this.request((pending) => pending.fetch.add(agentId))
+    return { messageId }
   }
 
   async interrupt(nodeId: string): Promise<void> {

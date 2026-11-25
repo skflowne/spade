@@ -1,22 +1,27 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import type { Size } from '@shared/domain'
 import type { ImageInfo } from '@shared/ipc'
+import { ImageZoomControls } from './ImageZoomControls'
+import { useImageView } from './useImageView'
 
 type ImageLightboxProps = {
   title: string
   alt: string
   image: ImageInfo
+  // The image's size in pixels, null while unknown.
+  size: Size | null
   onClose(): void
   // Where keyboard focus goes once the lightbox is gone, resolved then.
   returnFocusTo(): HTMLElement | null
 }
 
-// The image at its natural size, or fitted to the window. A modal <dialog> portalled out of the node: inside
+// The image fitted to the window, at 1:1, or zoomed and panned. A modal <dialog> portalled out of the node: inside
 // it, the canvas transform would not matter (top layer), but the inactive body's `inert` would.
-export function ImageLightbox({ title, alt, image, onClose, returnFocusTo }: ImageLightboxProps): React.JSX.Element {
+export function ImageLightbox({ title, alt, image, size, onClose, returnFocusTo }: ImageLightboxProps): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const [fit, setFit] = useState(true)
+  const viewer = useImageView(size, true)
   const returnFocus = useRef(returnFocusTo)
   returnFocus.current = returnFocusTo
 
@@ -58,8 +63,20 @@ export function ImageLightbox({ title, alt, image, onClose, returnFocusTo }: Ima
           </span>
         ) : null}
       </header>
-      <div className={fit ? 'image-lightbox__stage image-lightbox__stage--fit' : 'image-lightbox__stage'} tabIndex={0}>
+      <div
+        ref={viewer.stageRef}
+        className={['image-stage', 'image-stage--interactive', 'image-lightbox__stage', viewer.panning ? 'image-stage--panning' : '']
+          .filter(Boolean)
+          .join(' ')}
+        role="group"
+        aria-label="Image view"
+        tabIndex={0}
+        onPointerDown={viewer.onPointerDown}
+        onKeyDown={viewer.onKeyDown}
+      >
         <img
+          className={viewer.imageStyle ? 'image-stage__image image-stage__image--placed' : 'image-stage__image'}
+          style={viewer.imageStyle}
           src={image.url}
           alt={alt}
           width={image.width ?? undefined}
@@ -69,12 +86,7 @@ export function ImageLightbox({ title, alt, image, onClose, returnFocusTo }: Ima
         />
       </div>
       <footer className="cr-dialog__footer">
-        <button type="button" className="cr-button cr-button--ghost" aria-pressed={fit} onClick={() => setFit(true)}>
-          Fit
-        </button>
-        <button type="button" className="cr-button cr-button--ghost" aria-pressed={!fit} onClick={() => setFit(false)}>
-          Actual size
-        </button>
+        <ImageZoomControls viewer={viewer} buttonClassName="cr-button cr-button--ghost" />
         <span className="image-lightbox__spacer" />
         <button type="button" className="cr-button cr-button--primary" onClick={onClose} autoFocus>
           Close

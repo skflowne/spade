@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test'
 import {
   appState,
   canvasNode,
-  createNoteFromToolbar,
+  createNoteFromCanvasMenu,
   launch,
   openProjectFromSidebar,
   pickNext,
@@ -50,12 +50,12 @@ test('switches between two project canvases and restores them, the selection, an
     await openProjectFromSidebar(first, betaRoot)
     await expect(projectButton(page, betaName)).toHaveAttribute('aria-current', 'page')
     await expect(projectButton(page, alphaName)).not.toHaveAttribute('aria-current', 'page')
-    await createNoteFromToolbar(page, { title: 'Beta sketch', body: 'Only in beta' })
+    await createNoteFromCanvasMenu(page, { title: 'Beta sketch', body: 'Only in beta' })
 
     await projectButton(page, alphaName).click()
     await expect(projectButton(page, alphaName)).toHaveAttribute('aria-current', 'page')
     await expect(canvasNode(page, 'Beta sketch')).toHaveCount(0)
-    await createNoteFromToolbar(page, { title: 'Alpha plan' })
+    await createNoteFromCanvasMenu(page, { title: 'Alpha plan' })
 
     // Pan and zoom the alpha canvas with the wheel over empty canvas space.
     const pane = page.getByTestId('canvas')
@@ -116,7 +116,7 @@ test('renames a project and removes another without touching its directory', asy
     const { page } = spade
     await openProjectFromSidebar(spade, alphaRoot)
     await openProjectFromSidebar(spade, betaRoot)
-    await createNoteFromToolbar(page, { title: 'Beta note' })
+    await createNoteFromCanvasMenu(page, { title: 'Beta note' })
 
     const alphaActions = page.getByRole('button', { name: `Project actions for ${basename(alphaRoot)}` })
     await alphaActions.click()

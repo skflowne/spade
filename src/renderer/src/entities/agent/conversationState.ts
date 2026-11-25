@@ -1,5 +1,6 @@
-import type { ConversationItem } from '../../../../shared/agents'
+import type { ConversationImage, ConversationItem } from '../../../../shared/agents'
 import { AnnotationStore } from './annotations'
+import type { DraftImage } from './promptImages'
 import type { TimelineState } from './timeline'
 
 // What one agent node's conversation UI keeps while its body is not mounted: below the level-of-detail zoom
@@ -12,6 +13,11 @@ export class NodeConversationState {
   draft = ''
   // Node ids shared with the next prompt.
   context: readonly string[] = []
+  // Images pasted or dropped into the message box for the next prompt.
+  images: readonly DraftImage[] = []
+  // The images sent with each accepted prompt, by message id: Paseo's timeline does not carry them. Replaced,
+  // never mutated, when a prompt is sent.
+  sentImages: ReadonlyMap<string, readonly ConversationImage[]> = new Map()
   // The height, in CSS pixels, the user dragged the message box to; null while it follows its content.
   composerHeight: number | null = null
   readonly annotations = new AnnotationStore()

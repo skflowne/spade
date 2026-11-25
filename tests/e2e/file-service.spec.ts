@@ -15,7 +15,7 @@ import {
   parseImageUrl
 } from '../../src/main/files/imageProtocol'
 import { nodeFileSystem, type FileSystemReads } from '../../src/main/files/fileSystem'
-import { fitImageNodeSize } from '../../src/main/files/imageSizing'
+import { fitImageNodeSize } from '../../src/shared/imageSizing'
 import { installWebviewPolicy, type WebviewPolicyTarget } from '../../src/main/files/webviewPolicy'
 import { AssetStore } from '../../src/main/persistence'
 import { IMAGE_EXTENSIONS } from '../../src/shared/paths'

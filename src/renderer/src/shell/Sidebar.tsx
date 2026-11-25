@@ -7,8 +7,9 @@ import { PaseoStatus } from './PaseoStatus'
 import { SettingsDialog } from './SettingsDialog'
 import { icons } from '../ui/icons'
 
-// Switches between project canvases. Everything it shows comes from AppState and agent runtimes.
-export function Sidebar(): React.JSX.Element {
+// Switches between project canvases. Everything it shows comes from AppState and agent runtimes, except the
+// open canvas's section, which that canvas renders into `canvasSlot`.
+export function Sidebar({ canvasSlot }: { canvasSlot: (element: HTMLElement | null) => void }): React.JSX.Element {
   const store = useSpadeStore()
   const app = useAppState()
   const listLabel = useId()
@@ -32,6 +33,7 @@ export function Sidebar(): React.JSX.Element {
           <ProjectRow key={project.id} project={project} selected={project.id === app.selectedProjectId} />
         ))}
       </ul>
+      <div ref={canvasSlot} className="sidebar__canvas" />
       <div className="sidebar__footer">
         <PaseoStatus />
         <button

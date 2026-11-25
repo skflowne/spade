@@ -15,7 +15,14 @@ import {
 } from '../../src/main/paseo'
 import { AppDataStore, nodeFileOperations, type PersistenceFileOperations } from '../../src/main/persistence'
 import { buildAgentContext, formatAgentContext } from '../../src/shared/agentContext'
-import type { AgentProviderInfo, AgentRuntime, ConversationItem, PaseoConnection, ProviderSubagentInfo } from '../../src/shared/agents'
+import type {
+  AgentProviderInfo,
+  AgentRuntime,
+  ConversationItem,
+  PaseoConnection,
+  PromptImage,
+  ProviderSubagentInfo
+} from '../../src/shared/agents'
 import { createBuiltinEntityRegistry } from '../../src/shared/builtinEntities'
 import { CanvasCommandError, type CanvasCommand } from '../../src/shared/commands'
 import type { Actor, Canvas, CanvasNode, Project } from '../../src/shared/domain'
@@ -31,7 +38,7 @@ class FakePaseo implements PaseoPort {
   readonly agents = new Map<string, PaseoAgentSnapshot>()
   readonly subagents = new Map<string, ProviderSubagentListing>()
   readonly spawns: SpawnAgentInput[] = []
-  readonly prompts: Array<{ agentId: string; text: string }> = []
+  readonly prompts: Array<{ agentId: string; text: string; images?: readonly PromptImage[] }> = []
   readonly calls: string[] = []
   // Every URL `reconnect` was asked for.
   readonly reconnects: string[] = []
@@ -143,9 +150,10 @@ class FakePaseo implements PaseoPort {
     return listed
   }
 
-  async sendPrompt(agentId: string, text: string): Promise<void> {
+  async sendPrompt(agentId: string, text: string, images: readonly PromptImage[] = []): Promise<string> {
     this.require(`sendPrompt ${agentId}`)
-    this.prompts.push({ agentId, text })
+    this.prompts.push(images.length > 0 ? { agentId, text, images } : { agentId, text })
+    return `message-${this.prompts.length}`
   }
 
   async interrupt(agentId: string): Promise<void> {
@@ -1084,8 +1092,13 @@ test('a prompt carries the bounded context block for nodes on the same canvas an
     expect(block).toContain('Use the blue button')
     expect(paseo.prompts).toEqual([{ agentId: 'spawned-1', text: `Continue\n\n${block}` }])
 
-    await session.service.prompt(nodeId, { text: 'Plain' }, user)
+    expect(await session.service.prompt(nodeId, { text: 'Plain' }, user)).toEqual({ messageId: 'message-2' })
     expect(paseo.prompts[1]).toEqual({ agentId: 'spawned-1', text: 'Plain' })
+
+    // Images go to Paseo with the message; an image alone is a prompt.
+    const image = { data: 'iVBORw0KGgo=', mimeType: 'image/png' }
+    expect(await session.service.prompt(nodeId, { text: '', images: [image] }, user)).toEqual({ messageId: 'message-3' })
+    expect(paseo.prompts[2]).toEqual({ agentId: 'spawned-1', text: '', images: [image] })
 
     // A node on another project's canvas is not this agent's context.
     const otherDirectory = join(root, 'other')
@@ -1100,7 +1113,8 @@ test('a prompt carries the bounded context block for nodes on the same canvas an
     expect((await rejection(session.service.prompt(note.nodeId!, { text: 'hi' }, user))).code).toBe('not-an-agent')
     expect((await rejection(session.service.prompt('nope', { text: 'hi' }, user))).code).toBe('unknown-node')
     expect((await rejection(session.service.prompt(nodeId, { text: '  ' }, user))).code).toBe('invalid-argument')
-    expect(paseo.prompts).toHaveLength(2)
+    expect((await rejection(session.service.prompt(nodeId, { text: '  ', images: [] }, user))).code).toBe('invalid-argument')
+    expect(paseo.prompts).toHaveLength(3)
   })
 })
 
