@@ -7,7 +7,8 @@ const STROKE = 2
 const OUTER_RADIUS = (SIZE - STROKE) / 2
 const INNER_RADIUS = OUTER_RADIUS - STROKE - 1.5
 
-// Context used, output tokens, and cost as Paseo last reported them, with every field exact on hover.
+// Context used, output tokens, and cost as Paseo last reported them, with every field exact on hover. Only what
+// Paseo reported is shown; before anything is, the empty ring stands alone.
 // The outer ring fills with the context window; the inner one with the provider's auto-compact threshold,
 // shown only where that threshold is known.
 export function AgentUsageMeter({ provider, usage }: { provider: string; usage: AgentUsage | null }): React.JSX.Element {
@@ -15,7 +16,7 @@ export function AgentUsageMeter({ provider, usage }: { provider: string; usage: 
   const details = usageDetails(provider, usage)
   const contextText =
     context.usedTokens === null
-      ? '—'
+      ? null
       : context.windowTokens === null
         ? formatTokens(context.usedTokens)
         : `${formatTokens(context.usedTokens)}/${formatTokens(context.windowTokens)}`
@@ -27,9 +28,9 @@ export function AgentUsageMeter({ provider, usage }: { provider: string; usage: 
       </svg>
       {/* The compact values are for sight; assistive technology reads the exact details instead. */}
       <span className="agent-usage__values mono" aria-hidden="true">
-        <span className="agent-usage__context">{contextText}</span>
-        <span className="agent-usage__output">{usage?.outputTokens === undefined ? '—' : formatTokens(usage.outputTokens)} out</span>
-        <span className="agent-usage__cost">{usage?.totalCostUsd === undefined ? '$—' : formatCost(usage.totalCostUsd)}</span>
+        {contextText === null ? null : <span className="agent-usage__context">{contextText}</span>}
+        {usage?.outputTokens === undefined ? null : <span className="agent-usage__output">{formatTokens(usage.outputTokens)} out</span>}
+        {usage?.totalCostUsd === undefined ? null : <span className="agent-usage__cost">{formatCost(usage.totalCostUsd)}</span>}
       </span>
       <span className="agent-usage__details">{details.join('. ')}</span>
     </span>

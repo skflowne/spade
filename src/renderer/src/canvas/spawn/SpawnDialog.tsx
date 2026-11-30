@@ -3,6 +3,7 @@ import type { CanvasCommand, CanvasCommandResponse, NodeSeed } from '@shared/com
 import type { Point } from '@shared/domain'
 import { entities, entityRenderers } from '../../entities'
 import type { SpawnRequest } from '../../entities/types'
+import { useAppState } from '../../store/hooks'
 import { Dialog } from '../../ui/Dialog'
 import { useCanvasActions, useCanvasData } from '../CanvasContext'
 import { defaultTargetChoice, spawnCommand, spawnTargetOf, type TargetChoice } from './spawnCommand'
@@ -40,7 +41,9 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
   // Also shown as a notice; repeated here because the modal dialog covers the notices.
   const [failure, setFailure] = useState<string | null>(null)
   const displayName = entities.has(entityType) ? entities.resolve(entityType).displayName : entityType
+  const app = useAppState()
   const CreateForm = mode.kind === 'create' ? entityRenderers.get(entityType)?.CreateForm : undefined
+  const createDraft = mode.kind === 'create' && !CreateForm ? entityRenderers.get(entityType)?.createDraft : undefined
   const complete = spawnTargetOf(choice, sourceNodeId) !== null
 
   const title =
@@ -70,6 +73,18 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
     if (!response.ok) setFailure(response.error.message)
   }
 
+  const spawnDraft = async (create: NonNullable<typeof createDraft>): Promise<void> => {
+    setFailure(null)
+    let seed
+    try {
+      seed = await create({ project, settings: app?.settings ?? null })
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+      return
+    }
+    await spawn(seed)
+  }
+
   const pickOnCanvas = async (): Promise<void> => {
     const nodeId = await actions.pickNode('Click a node to attach the new node to it.')
     if (nodeId !== null) setChoice({ kind: 'pick', nodeId, attach: choice.kind === 'pick' ? choice.attach : 'node' })
@@ -92,12 +107,15 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
           <button type="button" className="cr-button" onClick={onCancel}>
             {busy ? 'Close' : 'Cancel'}
           </button>
-          {mode.kind === 'seeded' ? (
+          {mode.kind === 'seeded' || createDraft ? (
             <button
               type="button"
               className="cr-button cr-button--primary"
               disabled={!complete || busy}
-              onClick={() => void spawn(mode.request.seed)}
+              onClick={() => {
+                if (createDraft) void spawnDraft(createDraft)
+                else if (mode.kind === 'seeded') void spawn(mode.request.seed)
+              }}
             >
               Create
             </button>
@@ -136,6 +154,8 @@ export function SpawnDialog({ mode, open, onCreate, onCancel }: SpawnDialogProps
         <div className="spawn-form">
           <CreateForm key={entityType} project={project} formId={formId} onSubmit={(seed) => void spawn(seed)} />
         </div>
+      ) : createDraft ? (
+        <p className="spawn-summary">Creates a draft {displayName.toLowerCase()} you set up in its node.</p>
       ) : null}
       {position === null ? (
         <TargetPicker

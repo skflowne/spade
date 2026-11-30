@@ -49,22 +49,25 @@ export function agentConfigOf(node: CanvasNode): AgentConfig | null {
 }
 
 const TITLE_LIMIT = 200
-const PROMPT_TITLE_LIMIT = 60
 
 export function clipText(text: string, limit: number): string {
   const single = text.replace(/\s+/g, ' ').trim()
   return single.length > limit ? `${single.slice(0, limit - 1)}…` : single
 }
 
-export function paseoTitle(title: string | null | undefined): string | null {
+// Paseo names an agent after the first 60 characters of its prompt, cut mid-word without an ellipsis. When the title
+// is such a cut of the prompt SPADE knows, the prompt's whole first line is the title; the header ellipsizes it.
+export function paseoTitle(title: string | null | undefined, prompt: string | null = null): string | null {
   const clipped = title ? clipText(title, TITLE_LIMIT) : ''
-  return clipped.length > 0 ? clipped : null
+  if (clipped.length === 0) return null
+  const full = promptTitle(prompt)
+  return full !== null && full.length > clipped.length && full.startsWith(clipped) ? full : clipped
 }
 
 // The title a spawned agent gets when neither the caller nor Paseo named it.
 export function promptTitle(prompt: string | null): string | null {
   const firstLine = prompt?.split(/\r?\n/).find((line) => line.trim().length > 0)
-  return firstLine ? clipText(firstLine, PROMPT_TITLE_LIMIT) : null
+  return firstLine ? clipText(firstLine, TITLE_LIMIT) : null
 }
 
 // True when the node's title is one SPADE or Paseo chose, so a newer Paseo title may replace it.

@@ -1,3 +1,4 @@
+import type { CanvasNode } from './domain'
 import { EntityRegistry, type EntityDefinition } from './entities'
 
 export type NoteConfig = { body: string }
@@ -7,7 +8,10 @@ export type AgentConfig = {
   // Null when the node mirrors an agent SPADE did not spawn (a delegated sub-agent).
   model: string | null
   mode: string | null
-  // The initial prompt as the caller wrote it, without any SPADE-added context.
+  // The provider's thinking option id; null for the model's default.
+  thinking: string | null
+  // The initial prompt as the caller wrote it, without any SPADE-added context. Null on a draft, and on a node
+  // that mirrors an agent SPADE did not spawn.
   prompt: string | null
 }
 
@@ -23,6 +27,11 @@ export const NOTE_ENTITY = 'note'
 export const AGENT_ENTITY = 'agent'
 export const IMAGE_ENTITY = 'image'
 export const WEB_PAGE_ENTITY = 'webpage'
+
+// A draft agent: a node the user is still setting up. Paseo has no agent for it until its first message starts one.
+export function isDraftAgent(node: Pick<CanvasNode, 'entityType' | 'resourceRef'>): boolean {
+  return node.entityType === AGENT_ENTITY && node.resourceRef === null
+}
 
 // Resource kinds under provider "paseo" for agent nodes.
 export const PASEO_AGENT_KIND = 'agent'
@@ -73,6 +82,7 @@ export const agentEntity: EntityDefinition<AgentConfig> = {
       provider: text(config.provider, 'provider'),
       model: optionalText(config.model, 'model'),
       mode: optionalText(config.mode, 'mode'),
+      thinking: optionalText(config.thinking, 'thinking'),
       prompt: optionalText(config.prompt, 'prompt')
     }
   },

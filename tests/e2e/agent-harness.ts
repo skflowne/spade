@@ -66,6 +66,7 @@ export async function installAgentScript(app: ElectronApplication): Promise<void
       })
       for (const method of [
         'agents.prompt',
+        'agents.start',
         'agents.interrupt',
         'agents.respondToPermission',
         'agents.openProviderSubagent',

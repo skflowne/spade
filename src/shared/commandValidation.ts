@@ -109,6 +109,17 @@ const PARSERS: { [Type in CanvasCommandType]: (fields: Fields) => Extract<Canvas
       workspaceId: nullable(fields.workspaceId, 'workspaceId', id)
     }
   },
+  attachResource(fields) {
+    keys(fields, '', ['type', 'nodeId', 'resourceRef', 'config', 'workspaceId', 'title'])
+    return {
+      type: 'attachResource',
+      nodeId: id(fields.nodeId, 'nodeId'),
+      resourceRef: resourceRef(fields.resourceRef, 'resourceRef'),
+      ...(Object.hasOwn(fields, 'config') ? { config: fields.config } : {}),
+      ...optional(fields, 'workspaceId', '', id),
+      ...optional(fields, 'title', '', text)
+    }
+  },
   updateNode(fields) {
     keys(fields, '', ['type', 'nodeId', 'patch'])
     const patch = object(fields.patch, 'patch')

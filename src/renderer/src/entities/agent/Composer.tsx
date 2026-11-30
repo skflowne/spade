@@ -17,8 +17,11 @@ type ComposerProps = {
   // Resolves with the failure message, or null when the prompt was accepted.
   send(text: string, contextNodeIds: string[], images: readonly DraftImage[]): Promise<string | null>
   interrupt(): Promise<void>
-  // Shown under the message box, e.g. the agent's settings.
+  // Shown in the message box's toolbar, between attach and send: the agent's settings.
   footer?: React.ReactNode
+  placeholder?: string
+  // Moves the focus to the message box when it turns true.
+  autoFocus?: boolean
 }
 
 type Relation = 'parent' | 'child' | 'references' | 'selected'
@@ -33,10 +36,22 @@ const RELATION_LABELS: Record<Relation, string> = {
 // How far one arrow key press moves the message box's top edge, in CSS pixels.
 const RESIZE_STEP = 24
 
+const DEFAULT_PLACEHOLDER = 'Message the agent. Enter sends, Shift+Enter adds a line. Paste or drop images.'
+
 // The prompt input with explicit context selection (plan §9): the nodes being shared are always shown, and so
 // are the images pasted or dropped into it. The message box grows upward with its text up to a share of the
-// node (agent.css), or keeps the height the user dragged its top edge to.
-export function Composer({ nodeId, blocked, running, send, interrupt, footer }: ComposerProps): React.JSX.Element {
+// node (agent.css), or keeps the height the user dragged its top edge to. Its toolbar holds attach, the agent's
+// settings, interrupt, and send.
+export function Composer({
+  nodeId,
+  blocked,
+  running,
+  send,
+  interrupt,
+  footer,
+  placeholder,
+  autoFocus
+}: ComposerProps): React.JSX.Element {
   const { canvas } = useCanvasData()
   // The draft and the shared nodes outlive the composer (conversationState.ts).
   const remembered = conversationState(nodeId)
@@ -74,6 +89,10 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
   // A shared node that was removed from the canvas is no longer shared.
   const shared = context.filter((id) => byId.has(id))
   const canSend = blocked === null && !sending && (text.trim().length > 0 || images.length > 0)
+
+  useEffect(() => {
+    if (autoFocus) input.current?.focus()
+  }, [autoFocus])
 
   const submit = async (): Promise<void> => {
     if (!canSend) return
@@ -141,105 +160,115 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
           void submit()
         }}
       >
-        {images.length > 0 ? (
-          <ul className="agent-attachments" aria-label="Images for the agent">
-            {images.map((image, index) => (
-              <li key={image.id} className="agent-attachments__item">
-                <img className="agent-attachments__thumbnail" src={imageDataUrl(image)} alt={image.name} title={image.name} draggable={false} />
-                <button
-                  type="button"
-                  className="agent-context__remove agent-attachments__remove"
-                  aria-label={`Remove image ${index + 1}: ${image.name}`}
-                  title="Remove"
-                  onClick={() => setImages(remembered.images.filter((candidate) => candidate.id !== image.id))}
-                >
-                  <icons.remove />
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {shared.length > 0 ? (
-          <ul className="agent-context" aria-label="Shared with the agent">
-            {shared.map((id) => {
-              const node = byId.get(id)!
-              return (
-                <li key={id} className="agent-context__chip">
-                  <span className="agent-context__relation">{RELATION_LABELS[relationOf(connected, id)]}</span>
-                  <span className="agent-context__title">{node.title}</span>
+        <div className="agent-composer__box">
+          {images.length > 0 ? (
+            <ul className="agent-attachments" aria-label="Images for the agent">
+              {images.map((image, index) => (
+                <li key={image.id} className="agent-attachments__item">
+                  <img className="agent-attachments__thumbnail" src={imageDataUrl(image)} alt={image.name} title={image.name} draggable={false} />
                   <button
                     type="button"
-                    className="agent-context__remove"
-                    aria-label={`Stop sharing ${node.title}`}
-                    title="Stop sharing"
-                    onClick={() => setContext(context.filter((candidate) => candidate !== id))}
+                    className="agent-context__remove agent-attachments__remove"
+                    aria-label={`Remove image ${index + 1}: ${image.name}`}
+                    title="Remove"
+                    onClick={() => setImages(remembered.images.filter((candidate) => candidate.id !== image.id))}
                   >
                     <icons.remove />
                   </button>
                 </li>
-              )
-            })}
-          </ul>
-        ) : null}
-        <label htmlFor={inputId} className="agent-composer__label">
-          Message
-        </label>
-        <textarea
-          ref={input}
-          id={inputId}
-          className="cr-input agent-composer__input"
-          style={height === null ? undefined : { height }}
-          value={text}
-          disabled={blocked !== null}
-          aria-describedby={blocked ? hintId : undefined}
-          placeholder={blocked ? '' : 'Message the agent. Enter sends, Shift+Enter adds a line. Paste or drop images.'}
-          onChange={(event) => setText(event.target.value)}
-          onPaste={(event) => {
-            const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'))
-            if (files.length === 0) return
-            // Copied text that comes with an image, from a document say, is still pasted as text.
-            if (!event.clipboardData.types.includes('text/plain')) event.preventDefault()
-            void attach(files)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              void submit()
-            }
-          }}
-        />
-        <div className="agent-composer__actions">
-          <ContextPicker
-            nodeId={nodeId}
-            connected={connected}
-            selected={shared}
-            disabled={blocked !== null}
-            onChange={setContext}
-          />
-          {blocked ? (
-            <span id={hintId} className="agent-composer__hint">
-              {blocked}
-            </span>
-          ) : (
-            <span className="agent-composer__hint">{sending ? 'Sending…' : ''}</span>
-          )}
-          {running ? (
-            <button
-              type="button"
-              className="cr-button"
-              disabled={blocked !== null || interrupting}
-              onClick={() => {
-                setInterrupting(true)
-                void interrupt().finally(() => setInterrupting(false))
-              }}
-            >
-              Interrupt
-            </button>
+              ))}
+            </ul>
           ) : null}
-          <button type="submit" className="cr-button cr-button--primary" disabled={!canSend}>
-            Send
-          </button>
+          {shared.length > 0 ? (
+            <ul className="agent-context" aria-label="Shared with the agent">
+              {shared.map((id) => {
+                const node = byId.get(id)!
+                return (
+                  <li key={id} className="agent-context__chip">
+                    <span className="agent-context__relation">{RELATION_LABELS[relationOf(connected, id)]}</span>
+                    <span className="agent-context__title">{node.title}</span>
+                    <button
+                      type="button"
+                      className="agent-context__remove"
+                      aria-label={`Stop sharing ${node.title}`}
+                      title="Stop sharing"
+                      onClick={() => setContext(context.filter((candidate) => candidate !== id))}
+                    >
+                      <icons.remove />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+          <label htmlFor={inputId} className="agent-composer__label">
+            Message
+          </label>
+          <textarea
+            ref={input}
+            id={inputId}
+            className="cr-input agent-composer__input"
+            style={height === null ? undefined : { height }}
+            value={text}
+            disabled={blocked !== null}
+            aria-describedby={blocked ? hintId : undefined}
+            placeholder={blocked ?? placeholder ?? DEFAULT_PLACEHOLDER}
+            onChange={(event) => setText(event.target.value)}
+            onPaste={(event) => {
+              const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'))
+              if (files.length === 0) return
+              // Copied text that comes with an image, from a document say, is still pasted as text.
+              if (!event.clipboardData.types.includes('text/plain')) event.preventDefault()
+              void attach(files)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                void submit()
+              }
+            }}
+          />
+          <div className="agent-composer__toolbar">
+            <ContextPicker
+              nodeId={nodeId}
+              connected={connected}
+              selected={shared}
+              disabled={blocked !== null}
+              onChange={setContext}
+            />
+            {footer}
+            {running ? (
+              <button
+                type="button"
+                className="agent-composer__action"
+                aria-label="Interrupt"
+                title="Interrupt the agent"
+                disabled={blocked !== null || interrupting}
+                onClick={() => {
+                  setInterrupting(true)
+                  void interrupt().finally(() => setInterrupting(false))
+                }}
+              >
+                <icons.interrupt />
+              </button>
+            ) : null}
+            <button
+              type="submit"
+              className="agent-composer__action agent-composer__action--send"
+              aria-label="Send"
+              title={sending ? 'Sending…' : 'Send (Enter)'}
+              aria-busy={sending}
+              disabled={!canSend}
+            >
+              <icons.send />
+            </button>
+          </div>
         </div>
+        {blocked ? (
+          <span id={hintId} className="agent-composer__label">
+            {blocked}
+          </span>
+        ) : null}
         {imageProblem ? (
           <p className="agent-composer__failure" role="alert">
             Could not attach: {imageProblem}
@@ -251,7 +280,6 @@ export function Composer({ nodeId, blocked, running, send, interrupt, footer }: 
           </p>
         ) : null}
       </form>
-      {footer}
     </div>
   )
 }
@@ -341,7 +369,10 @@ function bounds(element: HTMLElement): { min: number; max: number } {
   const style = getComputedStyle(element)
   const min = Number.parseFloat(style.minHeight)
   const max = Number.parseFloat(style.maxHeight)
-  return { min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) && max > 0 ? max : element.offsetHeight }
+  return {
+    min: Number.isFinite(min) ? min : 0,
+    max: Number.isFinite(max) && max > 0 ? max : element.offsetHeight
+  }
 }
 
 type Connected = Array<{ node: CanvasNode; relation: Relation }>
@@ -397,13 +428,16 @@ function ContextPicker(props: {
       <button
         ref={trigger}
         type="button"
-        className="cr-button cr-button--ghost"
+        className="agent-composer__action agent-composer__attach"
+        aria-label={`Attach context${props.selected.length > 0 ? ` (${props.selected.length})` : ''}`}
+        title="Share connected nodes with the agent"
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={props.disabled}
         onClick={() => setOpen(!open)}
       >
-        Attach context{props.selected.length > 0 ? ` (${props.selected.length})` : ''}
+        <icons.attach />
+        {props.selected.length > 0 ? <span className="agent-composer__count">{props.selected.length}</span> : null}
       </button>
       {open && trigger.current ? (
         <Popover anchor={trigger.current} label="Attach context" onClose={() => setOpen(false)} className="agent-context-picker">

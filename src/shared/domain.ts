@@ -134,6 +134,8 @@ export type AgentDefaults = {
   provider: string
   model: string
   mode: string | null
+  // The model's thinking option; absent or null for the model's default.
+  thinking?: string | null
 }
 
 export type AppSettings = {

@@ -129,7 +129,7 @@ test.describe('conversation expansion', () => {
   })
 
   test('an agent config carries no expansion of its own: the global preference decides', () => {
-    const base = { provider: 'claude', model: null, mode: null, prompt: null }
+    const base = { provider: 'claude', model: null, mode: null, thinking: null, prompt: null }
     expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual(base)
   })
 })

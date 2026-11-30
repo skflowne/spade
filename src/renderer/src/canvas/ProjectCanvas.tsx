@@ -21,8 +21,8 @@ import {
 import type { CanvasCommand } from '@shared/commands'
 import type { Canvas, CanvasNode, Point, Project, Rect, Size, Viewport } from '@shared/domain'
 import { presentedSize } from '@shared/layout'
-import { entities } from '../entities'
-import type { SpawnRequest } from '../entities/types'
+import { entities, entityRenderers } from '../entities'
+import type { EntityRendererDefinition, SpawnRequest } from '../entities/types'
 import { useAgentDirectory, useCanvas, useSession, useSpadeStore } from '../store/hooks'
 import { ContextMenu } from '../ui/Menu'
 import { usePrompts } from '../ui/prompts'
@@ -447,6 +447,20 @@ function CanvasSurface({
         latest.current.picking?.resolve(null)
         setPicking({ prompt, resolve })
       })
+    // A draft is created where it was asked for, then focused with its body active, ready to be set up.
+    const startDraft = async (createDraft: NonNullable<EntityRendererDefinition['createDraft']>, position: Point | null): Promise<void> => {
+      let seed
+      try {
+        seed = await createDraft({ project, settings: store.getSnapshot().app?.settings ?? null })
+      } catch (error) {
+        store.notify(error instanceof Error ? error.message : String(error))
+        return
+      }
+      const response = await execute({ type: 'startTree', node: position === null ? seed : { ...seed, position } })
+      if (!response.ok || !response.nodeId) return
+      navigate(response.nodeId, 'readable', true)
+      setActiveNodeId(response.nodeId)
+    }
     return {
       getCanvas: () => latest.current.canvas,
       execute,
@@ -490,6 +504,11 @@ function CanvasSurface({
         await execute({ type: 'connectNodes', fromNodeId: nodeId, toNodeId: target, ...(label ? { label } : {}) })
       },
       openCreate({ entityType, sourceNodeId, position }) {
+        const createDraft = entityType && !sourceNodeId ? entityRenderers.get(entityType)?.createDraft : undefined
+        if (createDraft) {
+          void startDraft(createDraft, position ?? null)
+          return
+        }
         spawns.open({ kind: 'create', entityType: entityType ?? null, sourceNodeId: sourceNodeId ?? null, position: position ?? null })
       },
       requestSpawn(request: SpawnRequest) {

@@ -70,7 +70,11 @@ export type SpawnAgentInput = {
   provider: string
   model?: string
   mode?: string
+  thinking?: string
   prompt: string
+  images?: readonly PromptImage[]
+  // Comes back as the initial user message's `clientMessageId`, as `sendPrompt`'s id does.
+  messageId?: string
   title?: string
   // Durable parent identity. Paseo then places the child in the parent's workspace and cwd.
   parentAgentId?: string
@@ -339,9 +343,12 @@ export class PaseoAdapter {
         cwd: input.cwd,
         ...(input.model ? { model: input.model } : {}),
         ...(input.mode ? { modeId: input.mode } : {}),
+        ...(input.thinking ? { thinkingOptionId: input.thinking } : {}),
         ...(input.title ? { title: input.title } : {})
       },
       cwd: input.cwd,
+      ...(input.images && input.images.length > 0 ? { images: input.images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+      ...(input.messageId ? { clientMessageId: input.messageId } : {}),
       ...(input.parentAgentId ? { callerAgentId: input.parentAgentId } : {}),
       ...(input.background !== undefined ? { background: input.background } : {}),
       initialPrompt: input.prompt

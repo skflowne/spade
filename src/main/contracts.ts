@@ -86,6 +86,8 @@ export interface AgentService {
   timeline(nodeId: string, query?: AgentTimelineQuery): Promise<AgentTimelinePage>
   // Resolves with the id the message was sent with; the conversation's user message carries it back.
   prompt(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }>
+  // A draft agent's first message: starts its agent in Paseo with the draft's settings and points the node at it.
+  startDraft(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }>
   interrupt(nodeId: string): Promise<void>
   respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<void>
   openProviderSubagent(nodeId: string, subagentId: string, actor: Actor): Promise<{ nodeId: string }>

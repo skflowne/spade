@@ -57,6 +57,7 @@ const bridge: SpadeHostBridge = {
     getTimeline: (nodeId, query) => request('agents.getTimeline', nodeId, query),
     onTimelineChanged: listen(SPADE_HOST_EVENTS.agentTimelineChanged),
     prompt: (nodeId, input) => request('agents.prompt', nodeId, input),
+    start: (nodeId, input) => request('agents.start', nodeId, input),
     interrupt: (nodeId) => request('agents.interrupt', nodeId),
     respondToPermission: (nodeId, requestId, behavior) =>
       request('agents.respondToPermission', nodeId, requestId, behavior),

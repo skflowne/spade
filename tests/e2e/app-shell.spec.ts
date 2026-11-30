@@ -170,7 +170,8 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
         'respondToPermission',
         'setMode',
         'setModel',
-        'setThinking'
+        'setThinking',
+        'start'
       ],
       files: [
         'copyText',

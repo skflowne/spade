@@ -36,7 +36,7 @@ import {
   renderedViewport,
   scratchDirectory,
   selectedProjectId,
-  openNewNodeDialog,
+  openCanvasMenu,
   unobstructedArea,
   updateSettings,
   viewControls,
@@ -330,40 +330,82 @@ const PROVIDERS = [
   }
 ]
 
-test('the spawn form lists Paseo providers, explains an unreachable Paseo, and remembers the last choice', async () => {
+async function newAgentFromMenu(page: Page): Promise<void> {
+  const menu = await openCanvasMenu(page)
+  await menu.getByRole('menuitem', { name: 'New node' }).click()
+  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent', exact: true }).click()
+}
+
+test('New agent makes a draft set up in its own composer; its first message starts it with the chosen settings', async () => {
   const session = await launchScripted()
   const { page, app } = session
   try {
-    const openForm = async (): Promise<Locator> => {
-      return openNewNodeDialog(page, 'Agent')
-    }
-    let dialog = await openForm()
-    await expect(dialog.getByRole('alert')).toContainText('Paseo is disabled for this session')
-    await expect(dialog.getByText(session.projectRoot)).toBeVisible()
+    // Paseo unreachable and no saved defaults: there is nothing to set a draft up with.
+    await newAgentFromMenu(page)
+    const notices = page.getByRole('region', { name: 'Notices' })
+    await expect(notices.getByRole('alert')).toContainText('Paseo is not reachable')
+    await notices.getByRole('button', { name: 'Dismiss' }).click()
+    expect((await readCanvas(page)).nodes).toEqual([])
 
-    await setProviders(app, { providers: PROVIDERS })
-    await dialog.getByRole('button', { name: 'Retry' }).click()
-    const provider = dialog.getByLabel('Provider', { exact: true })
-    await expect(provider).toHaveValue('claude')
-    await expect(provider.locator('option', { hasText: 'Codex — not installed' })).toBeDisabled()
-    // No saved defaults yet: the provider's own default model and mode.
-    await expect(dialog.getByLabel('Model', { exact: true })).toHaveValue('opus')
-    await expect(dialog.getByLabel('Mode', { exact: true })).toHaveValue('plan')
+    const effort = [
+      { id: 'low', label: 'Low' },
+      { id: 'high', label: 'High', isDefault: true }
+    ]
+    const claude = PROVIDERS[1]
+    await setProviders(app, {
+      providers: [
+        PROVIDERS[0],
+        { ...claude, models: [claude.models[0], { ...claude.models[1], thinkingOptions: effort, defaultThinkingOptionId: 'high' }] }
+      ]
+    })
+    await newAgentFromMenu(page)
+    // No dialog: the draft node opens active, its message box focused.
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const body = nodeBody(page, 'Agent')
+    await expect(body).toHaveAttribute('data-active', 'true')
+    await expect(body.getByTestId('agent-draft')).toContainText(session.projectRoot)
+    await expect(nodeHeader(page, 'Agent')).toContainText('Draft')
+    const message = body.getByRole('textbox', { name: 'Message' })
+    await expect(message).toBeFocused()
 
-    await dialog.getByLabel('Model', { exact: true }).selectOption('sonnet')
-    await dialog.getByLabel('Mode', { exact: true }).selectOption('default')
-    await dialog.getByLabel('Prompt', { exact: true }).fill('Refactor the parser')
-    await dialog.getByRole('button', { name: 'Create' }).click()
-    // The spawn itself reaches the real agent service, which has no Paseo in UI specs.
-    await expect(dialog.getByRole('alert')).toContainText('Could not create the agent')
-    await expect.poll(async () => (await appState(page)).settings.agentDefaults).toEqual({ provider: 'claude', model: 'sonnet', mode: 'default' })
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
-    await page.getByRole('region', { name: 'Notices' }).getByRole('button', { name: 'Dismiss' }).click()
+    // No saved defaults: the first available provider with its own default model, thinking, and mode.
+    const row = body.getByRole('group', { name: 'Agent settings' })
+    const select = (name: string): Locator => row.getByRole('combobox', { name, exact: true })
+    await expect(select('Provider')).toHaveValue('claude')
+    await expect(select('Provider').locator('option')).toHaveText(['Claude'])
+    await expect(select('Model')).toHaveValue('opus')
+    await expect(select('Thinking')).toHaveValue('high')
+    await expect(select('Mode')).toHaveValue('plan')
 
-    dialog = await openForm()
-    await expect(dialog.getByLabel('Model', { exact: true })).toHaveValue('sonnet')
-    await expect(dialog.getByLabel('Mode', { exact: true })).toHaveValue('default')
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    // Each choice is kept in the node; a model without thinking options has no thinking selector.
+    const draftConfig = async (): Promise<unknown> => (await readCanvas(page)).nodes[0].config
+    await select('Model').selectOption('sonnet')
+    await expect(select('Thinking')).toHaveCount(0)
+    await expect.poll(draftConfig).toEqual({ provider: 'claude', model: 'sonnet', mode: 'plan', thinking: null, prompt: null })
+    await select('Model').selectOption('opus')
+    await select('Thinking').selectOption('low')
+    await select('Mode').selectOption('default')
+    await expect.poll(draftConfig).toEqual({ provider: 'claude', model: 'opus', mode: 'default', thinking: 'low', prompt: null })
+
+    // A refused start keeps the message for another try.
+    await setReply(app, 'agents.start', { ok: false, error: { code: 'paseo-failed', message: 'Paseo could not start the agent: offline' } })
+    await message.fill('Refactor the parser')
+    await message.press('Enter')
+    await expect(body.getByRole('alert')).toContainText('Could not send: Paseo could not start the agent: offline')
+    await expect(message).toHaveValue('Refactor the parser')
+
+    await setReply(app, 'agents.start', { ok: true, messageId: 'm1' })
+    await body.getByRole('button', { name: 'Send' }).click()
+    await expect(message).toHaveValue('')
+    const nodeId = (await readCanvas(page)).nodes[0].id
+    expect(await agentCalls(app, 'agents.start')).toEqual([
+      [nodeId, { text: 'Refactor the parser' }],
+      [nodeId, { text: 'Refactor the parser' }]
+    ])
+    // The next draft starts from these settings.
+    await expect
+      .poll(async () => (await appState(page)).settings.agentDefaults)
+      .toEqual({ provider: 'claude', model: 'opus', mode: 'default', thinking: 'low' })
   } finally {
     await app.close()
   }
@@ -399,6 +441,7 @@ test('pane expansion follows the global preferences and per-pane toggles; a conv
       provider: 'claude',
       model: 'opus',
       mode: 'default',
+      thinking: null,
       prompt: 'Start'
     })
     expect((await appState(page)).settings.conversationExpansion).toEqual({ toolCall: true, diff: true, html: true, thinking: true, read: false })
@@ -499,8 +542,8 @@ test('the settings row shows the agent’s context, output tokens, and cost as P
     const usage = body.getByRole('group', { name: 'Agent settings' }).getByRole('group', { name: 'Usage' })
     const fill = (ring: 'window' | 'compact'): Locator => usage.locator(`.agent-usage__ring--${ring} .agent-usage__fill`)
 
-    // Nothing reported yet: the values are blank and the window ring is an empty track.
-    await expect(usage).toHaveText(/^—\s*— out\s*\$—/)
+    // Nothing reported yet: no values, and the window ring is an empty track.
+    await expect(usage.locator('.agent-usage__values')).toHaveText('')
     await expect(fill('window')).toHaveCount(0)
 
     await live({
@@ -525,7 +568,8 @@ test('the settings row shows the agent’s context, output tokens, and cost as P
 
     // Codex compacts at 244,800 of the 258,400 tokens it reports: 95% of the way, 90% of the window.
     await live({ provider: 'codex', usage: { contextWindowMaxTokens: 258_400, contextWindowUsedTokens: 232_560 } })
-    await expect(usage).toHaveText(/^233k\/258k\s*— out\s*\$—/)
+    // Only what Paseo reported is shown.
+    await expect(usage.locator('.agent-usage__values')).toHaveText('233k/258k')
     await expect(fill('compact')).toHaveClass(/agent-usage__fill--danger/)
     await expect(fill('window')).toHaveClass(/agent-usage__fill--warning/)
     await expect(usage).toHaveAttribute('title', /Auto-compact threshold: 244,800 tokens by default \(95% reached\)/)
@@ -1126,22 +1170,24 @@ test('an agent started from an agent node is placed next to it without an edge; 
     await recordCanvasCommands(app)
     await nodeMenu(page, 'Lead', 'Spawn connected…')
     const dialog = page.getByRole('dialog', { name: 'Spawn from Lead' })
+    await dialog.getByRole('radio', { name: 'Note' }).check()
+    await expect(dialog.getByRole('radio', { name: 'Child of Lead' })).toBeChecked()
+
+    // An agent has no form: Create makes a draft, set up in its node.
     await dialog.getByRole('radio', { name: 'Agent' }).check()
     await expect(dialog.getByRole('radio', { name: 'Next to Lead, not connected' })).toBeChecked()
-    await dialog.getByLabel('Prompt', { exact: true }).fill('Review the parser')
+    await expect(dialog).toContainText('Creates a draft agent you set up in its node.')
     await dialog.getByRole('button', { name: 'Create' }).click()
-    // The spawn itself reaches the real agent service, which has no Paseo in UI specs.
-    await expect(dialog.getByRole('alert')).toContainText('Could not create the agent')
+    await expect(dialog).toBeHidden()
     const [command] = await recordedCanvasCommands(app)
-    expect(command).toMatchObject({ type: 'startTree', node: { entityType: 'agent', config: { prompt: 'Review the parser' } } })
-    const lead = (await readCanvas(page)).nodes.find((node) => node.id === leadId)!
+    expect(command).toMatchObject({ type: 'startTree', node: { entityType: 'agent', config: { provider: 'claude', prompt: null } } })
+    const canvas = await readCanvas(page)
+    const lead = canvas.nodes.find((node) => node.id === leadId)!
     const position = command.type === 'startTree' ? command.node.position : undefined
     expect(position?.x).toBeGreaterThan(lead.position.x + 640)
     expect(position?.y).toBe(lead.position.y)
-
-    await dialog.getByRole('radio', { name: 'Note' }).check()
-    await expect(dialog.getByRole('radio', { name: 'Child of Lead' })).toBeChecked()
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(canvas.nodes.find((node) => node.id !== leadId)).toMatchObject({ title: 'Agent', resourceRef: null })
+    expect(canvas.edges).toEqual([])
   } finally {
     await app.close()
   }

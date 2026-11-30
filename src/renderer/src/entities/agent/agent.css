@@ -692,21 +692,63 @@
   border-radius: var(--cr-radius-control);
 }
 
-/* An agent setting (model, thinking, mode): a compact select under the composer and in child rows. */
+/* An agent setting (model, thinking, mode): a borderless chip with a caret, in the composer's toolbar and in child
+   rows. It shows only its value; its name is its accessible label and tooltip. */
 .agent-select {
-  flex: none;
+  flex: 0 1 auto;
   width: auto;
+  min-width: 0;
   max-width: 160px;
   min-height: 24px;
-  padding: 0 var(--cr-space-3);
+  padding: 0 calc(var(--cr-space-3) + 12px) 0 var(--cr-space-3);
+  overflow: hidden;
+  border-color: transparent;
+  border-radius: var(--cr-radius-compact);
+  background-color: transparent;
+  /* A chevron drawn in the text color, so it follows hover and disabled states. */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 9px center,
+    right 5px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  color: var(--muted);
   font-size: var(--cr-text-xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  /* As wide as the chosen value, not the longest option. */
+  field-sizing: content;
+  transition:
+    background-color var(--cr-duration-fast) var(--cr-ease-standard),
+    color var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-select:hover:not(:disabled) {
+  background-color: var(--panel-2);
+  color: var(--text);
+}
+
+.agent-select:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.agent-select option {
+  background: var(--panel);
+  color: var(--text);
 }
 
 .agent-select--text {
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  padding-right: var(--cr-space-3);
+  background-image: none;
+  cursor: default;
 }
 
 /* --- Permissions --- */
@@ -793,9 +835,24 @@
   display: grid;
   flex: none;
   gap: var(--cr-space-3);
-  padding: var(--cr-space-4) var(--cr-space-6) var(--cr-space-3);
+  padding: var(--cr-space-4) var(--cr-space-6);
   border-top: var(--cr-border);
   background: var(--panel-2);
+}
+
+/* One box: what is attached, the message, and the toolbar under it. The box, not the textarea, shows focus. */
+.agent-composer__box {
+  display: grid;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-3) var(--cr-space-3) var(--cr-space-2);
+  border: var(--cr-border);
+  border-radius: var(--cr-radius-control);
+  background: var(--bg);
+  transition: border-color var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-composer__box:focus-within {
+  border-color: var(--accent);
 }
 
 .agent-composer__form {
@@ -844,41 +901,112 @@
 /* Grows upward with its text, from about two lines up to a large share of the node; a height the user
    dragged to stays within the same bounds. */
 .agent-composer .agent-composer__input {
-  min-height: calc(2lh + 2 * var(--cr-space-3) + 2px);
+  min-height: calc(2lh + 2 * var(--cr-space-2));
   max-height: 60cqh;
+  padding: var(--cr-space-2);
+  border: none;
+  background: transparent;
   resize: none;
   field-sizing: content;
 }
 
-.agent-composer__actions {
+.agent-composer .agent-composer__input:focus-visible {
+  outline: none;
+}
+
+/* Attach, the agent's settings, then interrupt and send at the far end. */
+.agent-composer__toolbar {
   display: flex;
   align-items: center;
-  gap: var(--cr-space-4);
+  gap: var(--cr-space-2);
   min-width: 0;
 }
 
-/* Provider, model, thinking, and mode, under the message box. */
+.agent-composer__action {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--cr-radius-control);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--cr-text-md);
+  cursor: pointer;
+  transition:
+    background var(--cr-duration-fast) var(--cr-ease-standard),
+    color var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-composer__action:hover:not(:disabled),
+.agent-composer__action[aria-expanded='true'] {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.agent-composer__action--send,
+.agent-composer__action--send:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--cr-ink-950);
+}
+
+.agent-composer__action--send:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.agent-composer__action:disabled {
+  background: transparent;
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.agent-composer__action--send:disabled {
+  background: var(--panel-2);
+}
+
+.agent-composer__attach {
+  position: relative;
+}
+
+.agent-composer__count {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--cr-ink-950);
+  font: 700 10px/14px var(--font);
+}
+
+/* Provider, model, thinking, and mode, then the usage at the end: the toolbar between attach and send. */
 .agent-settings {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1;
   align-items: center;
-  gap: var(--cr-space-3);
+  gap: var(--cr-space-1);
   min-width: 0;
 }
 
 .agent-settings__provider {
   flex: none;
-  color: var(--muted);
+  padding: 0 var(--cr-space-2);
+  color: var(--faint);
   font: 650 var(--cr-text-xs) var(--font);
 }
 
-/* Context, output tokens, and cost, at the end of the settings row. */
+/* Context, output tokens, and cost, at the end of the settings. */
 .agent-usage {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: var(--cr-space-3);
   margin-left: auto;
+  padding: 0 var(--cr-space-2);
   color: var(--muted);
   font-size: var(--cr-text-xs);
   cursor: default;
@@ -921,16 +1049,6 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.agent-composer__hint {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--cr-text-sm);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1161,23 +1279,29 @@
   color: var(--muted);
 }
 
-/* --- Create form and preview --- */
+/* --- Draft and preview --- */
 
-.agent-create__row {
+/* A draft's conversation area: what it is and where it will run, until its first message starts it. */
+.agent-draft {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--cr-space-4);
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--cr-space-3);
+  padding: var(--cr-space-8) var(--cr-space-6);
+  color: var(--muted);
+  text-align: center;
 }
 
-.agent-create__problem {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cr-space-4);
-  padding: var(--cr-space-4) var(--cr-space-5);
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line));
-  border-radius: var(--cr-radius-control);
-  color: var(--warning);
+.agent-draft__title {
+  color: var(--text);
+  font-size: var(--cr-text-md);
+  font-weight: 650;
+}
+
+.agent-draft__cwd {
+  font-size: var(--cr-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .agent-preview {
