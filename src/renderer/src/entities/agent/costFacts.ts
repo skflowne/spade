@@ -9,8 +9,9 @@ export type CostFact = { text: string; detail: string; tone?: 'added' | 'removed
 
 type ToolCall = Extract<ConversationItem, { kind: 'tool-call' }>
 
-// What the call did, then its duration, then how large its output is. Only what Paseo reports appears.
-export function toolCallFacts(call: Pick<ToolCall, 'toolKind' | 'facts' | 'size'>): CostFact[] {
+// What the call did, then its duration, then how large its output is and the images it returned. Only what
+// Paseo reports appears.
+export function toolCallFacts(call: Pick<ToolCall, 'toolKind' | 'facts' | 'size'> & Partial<Pick<ToolCall, 'images'>>): CostFact[] {
   const { facts, size } = call
   const result: CostFact[] = []
   if (facts.linesAdded !== undefined) {
@@ -53,6 +54,8 @@ export function toolCallFacts(call: Pick<ToolCall, 'toolKind' | 'facts' | 'size'
       detail: `About ${formatTokensExact(size.approxTokens)} tokens of ${what} (characters ÷ 4)`
     })
   }
+  const images = call.images?.length ?? 0
+  if (images > 0) result.push({ text: plural(images, 'image'), detail: `${plural(images, 'image')} returned` })
   return result
 }
 

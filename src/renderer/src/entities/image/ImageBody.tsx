@@ -6,10 +6,10 @@ import type { ImageInfo } from '@shared/ipc'
 import { isSamePath, resolveProjectPath } from '@shared/paths'
 import { nodeHeader } from '../../canvas/nodeFocus'
 import type { EntityBodyProps, NodeStatus } from '../types'
-import { ImageLightbox } from './ImageLightbox'
-import { ImageZoomControls } from './ImageZoomControls'
+import { ImageLightbox } from '../../ui/imageViewer/ImageLightbox'
+import { ImageZoomControls } from '../../ui/imageViewer/ImageZoomControls'
 import { copyImagePath, registerImageBody, revealImage, takePendingSizing, type ImageNodeSizing } from './imageRequests'
-import { useImageView } from './useImageView'
+import { useImageView } from '../../ui/imageViewer/useImageView'
 import './image.css'
 
 type Problem = { code: string; message: string }
@@ -253,8 +253,7 @@ export function ImageBody({ node, config, project, active, detail, host }: Entit
         <ImageLightbox
           title={node.title}
           alt={alt}
-          image={shown}
-          size={size}
+          image={{ url: shown.url, width: size?.width ?? null, height: size?.height ?? null }}
           onClose={() => setFullSize(null)}
           returnFocusTo={() => (fullSize.opener?.isConnected ? fullSize.opener : nodeHeader(node.id))}
         />

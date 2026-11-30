@@ -145,14 +145,16 @@ test('renders every conversation item kind', async () => {
     const shell = panes.and(page.locator('[data-tool-kind="shell"]'))
     await expect(shell).toContainText('$ npm test')
     await expect(shell).toContainText('12 passed')
-    await expect(shell.getByText('completed')).toBeVisible()
+    // A finished call is not flagged; one that failed or still runs is.
+    await expect(shell).toHaveAttribute('data-status', 'completed')
+    await expect(shell.locator('.cr-badge')).toHaveCount(0)
     const edit = panes.and(page.locator('[data-tool-kind="edit"]'))
     await expect(edit.locator('.hljs-addition')).toHaveText('+new line')
     await expect(edit.locator('.hljs-deletion')).toHaveText('-old line')
     await expect(edit.locator('button.rich-artifact', { hasText: 'src/parser.ts' }).first()).toBeVisible()
     await expect(panes.and(page.locator('[data-tool-kind="fetch"]'))).toContainText('timed out')
     await expect(panes.and(page.locator('[data-tool-kind="fetch"]')).getByText('failed')).toBeVisible()
-    await expect(panes.and(page.locator('[data-tool-kind="other"]')).getByText('running')).toBeVisible()
+    await expect(panes.and(page.locator('[data-tool-kind="other"]')).getByText('running', { exact: true })).toBeVisible()
 
     // Header status: activity with provider, model, and mode.
     await expect(canvasNode(page, 'Agent').getByTestId('agent-status')).toContainText('idle')
@@ -205,7 +207,8 @@ test('collapsed tool calls say what they did and how large their output is; a fi
     }
 
     // "Show more" says how many lines are hidden: the first one it counts starts below the clipped edge.
-    const output = pane('shell').locator('.agent-tool__output').nth(1)
+    await expect(pane('shell').locator('.agent-tool__command')).toHaveText('$ npm test')
+    const output = pane('shell').locator('.agent-tool__output')
     const more = pane('shell').getByRole('button', { name: /^Show \d+ more lines$/ })
     await expect(more).toBeVisible()
     const hidden = Number(/\d+/.exec((await more.textContent())!)![0])
@@ -672,6 +675,9 @@ test('a streaming update keeps earlier rich blocks mounted, older pages load on 
     })
     await expect(log.getByText('Streaming more text')).toBeVisible()
     await expect.poll(() => log.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThan(4)
+    // The agent is working: the conversation says so where the answer grows, and offers no way "back".
+    await expect(log.getByTestId('agent-working')).toBeVisible()
+    await expect(nodeBody(page, 'Agent').locator('.agent-conversation__latest')).toHaveCount(0)
     expect(await frame.getAttribute('data-runtime-token')).toBe(token)
     expect(await frame.evaluate((element: HTMLIFrameElement) => (element.contentWindow as unknown as { mark?: number }).mark)).toBe(1)
 
@@ -692,6 +698,11 @@ test('a streaming update keeps earlier rich blocks mounted, older pages load on 
     expect(await log.evaluate((element) => element.scrollTop)).toBe(0)
 
     await activate(page, 'Agent')
+    // Away from the bottom, a button says there is something new and leads back to it; the view follows again.
+    const latest = nodeBody(page, 'Agent').getByRole('button', { name: 'New messages' })
+    await latest.click()
+    await expect.poll(() => log.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThan(4)
+    await expect(nodeBody(page, 'Agent').locator('.agent-conversation__latest')).toHaveCount(0)
     await log.getByRole('button', { name: 'Load older messages' }).click()
     await expect(log.getByRole('article', { name: 'Your message' })).toContainText('The very first message')
     await expect(log.getByRole('button', { name: 'Load older messages' })).toHaveCount(0)
@@ -1021,7 +1032,17 @@ test('a screenshot pasted or an image dropped into the message box is sent with 
       olderCursor: null
     })
     const message = conversation(page, 'Agent').getByRole('article', { name: 'Your message' }).filter({ hasText: 'What is wrong here?' })
-    await expect(message.getByRole('button', { name: 'Image you sent' }).locator('img')).toHaveJSProperty('naturalWidth', 48)
+    const sentImage = message.getByRole('button', { name: 'Image you sent' })
+    await expect(sentImage.locator('img')).toHaveJSProperty('naturalWidth', 48)
+    // It opens at full size. It has no file behind it, so it can only become an Image node.
+    await sentImage.click()
+    const viewer = page.getByRole('dialog', { name: 'Image you sent' })
+    await expect(viewer).toContainText('48×32')
+    await expect(viewer.getByRole('button', { name: 'Spawn as Image node…' })).toBeEnabled()
+    await expect(viewer.getByRole('button', { name: 'Reveal in Explorer' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(sentImage).toBeFocused()
   } finally {
     await app.close()
   }
@@ -1247,7 +1268,7 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await showAgent(session, nodeId, [
       items.assistant(
         'a1',
-        'Read `docs/notes.txt` and the `docs/` folder. Screenshot: ![shot](shot.png)\n\n' +
+        'Read `docs/notes.txt` and the `docs/` folder. Screenshot: ![shot](shot.png) from `./shot.png`\n\n' +
           'Also `/nope/gone.txt` is gone, Deno/Node.js is prose, and see https://example.com/page.'
       )
     ])
@@ -1292,13 +1313,12 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await expect(nodeBody(page, 'Agent')).toHaveAttribute('data-active', 'true')
     await expect(chip('docs/')).toBeFocused()
 
+    // A thumbnail opens the image at full size, with what can be done with it.
     const image = log.getByRole('button', { name: 'Image: shot' })
     await image.click()
-    popover = page.getByRole('dialog', { name: 'Image actions' })
-    await expect(popover.getByRole('button')).toHaveText(['Enlarge', 'Spawn as Image node…', 'Reveal in Explorer', 'Copy path'])
-    await popover.getByRole('button', { name: 'Enlarge' }).click()
     const lightbox = page.getByRole('dialog', { name: 'shot.png' })
     await expect(lightbox.getByRole('img')).toHaveAttribute('src', /^spade-image:/)
+    await expect(lightbox).toContainText('64×48')
     // A click inside the lightbox stays there: it never activates the node behind it. Escape belongs to the
     // open dialog, so the node is deactivated the other way the canvas offers: a click on the empty pane.
     await page.evaluate(() =>
@@ -1308,18 +1328,27 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await lightbox.getByRole('img').click()
     await expect(lightbox).toBeVisible()
     await expect(nodeBody(page, 'Agent')).toHaveAttribute('data-active', 'false')
+    await lightbox.getByRole('button', { name: 'Reveal in Explorer' }).click()
+    await expect.poll(async () => (await shellCalls(app)).at(-1)).toEqual({ method: 'showItemInFolder', target: join(projectRoot, 'shot.png') })
     await lightbox.getByRole('button', { name: 'Close' }).click()
     await expect(lightbox).toBeHidden()
 
+    // The image's path written as text offers the same from the actions popover.
     await activate(page, 'Agent')
-    await image.click()
-    await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Reveal in Explorer' }).click()
-    await expect.poll(async () => (await shellCalls(app)).at(-1)).toEqual({ method: 'showItemInFolder', target: join(projectRoot, 'shot.png') })
+    await chip('./shot.png').click()
+    popover = page.getByRole('dialog', { name: 'Image actions' })
+    await expect(popover.getByRole('button')).toHaveText(['Enlarge', 'Spawn as Image node…', 'Reveal in Explorer', 'Copy path'])
+    await popover.getByRole('button', { name: 'Enlarge' }).click()
+    await expect(popover).toBeHidden()
+    await expect(lightbox.getByRole('img')).toHaveAttribute('src', /^spade-image:/)
+    await page.keyboard.press('Escape')
+    await expect(lightbox).toBeHidden()
+    await expect(chip('./shot.png')).toBeFocused()
 
     // Spawn as Image node: attached to a chosen tree's root, then as a new tree.
-    await activate(page, 'Agent')
     await image.click()
-    await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Spawn as Image node…' }).click()
+    await lightbox.getByRole('button', { name: 'Spawn as Image node…' }).click()
+    await expect(lightbox).toBeHidden()
     let spawn = page.getByRole('dialog', { name: 'Spawn image from Agent' })
     await spawn.getByRole('radio', { name: 'Pick a tree or node' }).check()
     await spawn.getByRole('treeitem', { name: 'Other leaf', exact: true }).click()
@@ -1331,7 +1360,7 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await fitAll(page)
     await nodeMenu(page, 'Agent', 'Fit')
     await activate(page, 'Agent')
-    await image.click()
+    await chip('./shot.png').click()
     await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Spawn as Image node…' }).click()
     spawn = page.getByRole('dialog', { name: 'Spawn image from Agent' })
     await spawn.getByRole('radio', { name: 'Start a new tree' }).check()
@@ -1377,6 +1406,57 @@ test('an agent message with a path, an image, and a URL offers every action', as
     })
   } finally {
     await app.close()
+  }
+})
+
+test('the images of a message or a tool call are tiles that open in a viewer stepping through them; a remote image is its link', async () => {
+  const session = await launchScripted()
+  const { page } = session
+  try {
+    const nodeId = await seedAgent(session)
+    const picture = (width: number, height: number): { source: string; mimeType: string } => ({
+      source: `data:image/png;base64,${png(width, height).toString('base64')}`,
+      mimeType: 'image/png'
+    })
+    await showAgent(session, nodeId, [
+      { ...items.tool('o1', { toolKind: 'other', name: 'Screenshot', summary: 'Screenshot' }), images: [picture(640, 360), picture(200, 1600)] } as ConversationItem,
+      items.assistant('a1', 'The logo: ![logo](https://example.com/logo.png)')
+    ])
+    const log = conversation(page, 'Agent')
+    const pane = log.getByTestId('conversation-pane')
+    // The call says it returned images even when collapsed.
+    await expect(pane.locator('.agent-facts__values')).toHaveText('2 images')
+    const tiles = pane.getByRole('group', { name: '2 images' }).getByRole('button')
+    await expect(tiles).toHaveCount(2)
+    await expect(tiles.nth(1).locator('img')).toHaveJSProperty('naturalHeight', 1600)
+    // One row of thumbnails: a full-page screenshot is cropped to the row's height, not shown as a sliver.
+    const [wide, tall] = [(await tiles.nth(0).boundingBox())!, (await tiles.nth(1).boundingBox())!]
+    expect(Math.abs(wide.height - tall.height)).toBeLessThan(2)
+    expect(tall.width / tall.height).toBeGreaterThan(0.5)
+
+    await activate(page, 'Agent')
+    await tiles.nth(0).click()
+    const viewer = page.getByRole('dialog', { name: 'Image from the agent (1 of 2)' })
+    await expect(viewer).toContainText('640×360')
+    await expect(viewer.getByTestId('image-position')).toHaveText('1 / 2')
+    await viewer.getByRole('button', { name: 'Next image' }).click()
+    const second = page.getByRole('dialog', { name: 'Image from the agent (2 of 2)' })
+    await expect(second).toContainText('200×1600')
+    await expect(second.getByTestId('image-position')).toHaveText('2 / 2')
+    // The arrow keys step too, and wrap around.
+    await second.getByRole('group', { name: 'Image view' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(viewer.getByTestId('image-position')).toHaveText('1 / 2')
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(tiles.nth(0)).toBeFocused()
+
+    // A remote image is never loaded: it is offered as the link it is.
+    await expect(log.locator('img[src^="http"]')).toHaveCount(0)
+    await log.getByRole('button', { name: 'Remote image: logo' }).click()
+    await expect(page.getByRole('dialog', { name: 'Link actions' })).toContainText('https://example.com/logo.png')
+  } finally {
+    await session.app.close()
   }
 })
 

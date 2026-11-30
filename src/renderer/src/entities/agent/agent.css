@@ -44,11 +44,21 @@
    Conversation content uses the conversation type scale (--cr-conv-*), which follows the text-size setting;
    the node chrome around it keeps the compact interface scale. */
 
+/* Holds what floats over the scrolling list. */
+.agent-conversation-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .agent-conversation {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   font-size: var(--cr-conv-text-prose);
   line-height: var(--cr-conv-leading-prose);
 }
@@ -62,6 +72,76 @@
 
 .agent-conversation__older {
   align-self: center;
+}
+
+/* Shown while the user reads further up: back to the newest message. */
+.agent-conversation__latest {
+  position: absolute;
+  bottom: var(--cr-space-4);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-height: 26px;
+  padding: 0 var(--cr-space-5) 0 var(--cr-space-4);
+  transform: translateX(-50%);
+  border: var(--cr-border);
+  border-radius: var(--cr-radius-round);
+  background: var(--panel-2);
+  box-shadow: var(--cr-shadow-1);
+  color: var(--text);
+  font: 650 var(--cr-text-xs) var(--font);
+  cursor: pointer;
+  transition: border-color var(--cr-duration-fast) var(--cr-ease-standard);
+}
+
+.agent-conversation__latest:hover {
+  border-color: var(--accent);
+}
+
+/* The agent is working: three dots where its answer will appear. */
+.agent-working {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  height: 16px;
+}
+
+.agent-working span {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--cr-radius-round);
+  background: var(--muted);
+  animation: agent-working 1.2s ease-in-out infinite;
+}
+
+.agent-working span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.agent-working span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes agent-working {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+
+  30% {
+    opacity: 1;
+  }
+}
+
+/* Scrollbars inside the conversation: thin, on the surface they belong to. */
+.agent-body {
+  scrollbar-color: var(--line) transparent;
+}
+
+.agent-body :is(.agent-conversation, .agent-bounded--expanded > :first-child, .rich-code__body, .rich-scroll, .rich-mermaid__diagram, pre.rich-raw-html) {
+  scrollbar-width: thin;
 }
 
 .agent-empty {
@@ -84,13 +164,24 @@
 }
 
 /* Messages: the primary layer. The agent's prose runs at full width on the node surface; messages from the
-   user or from another agent sit in a bubble. */
+   user or from another agent sit in a bubble. The user's bubble is as wide as what it holds, at the right. */
+
+.agent-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-4);
+}
+
+.agent-message__author {
+  margin: 0;
+}
 
 .agent-message--user,
 .agent-message--agent {
   align-self: flex-end;
-  max-width: 88%;
-  padding: var(--cr-space-5) var(--cr-space-6);
+  width: fit-content;
+  max-width: 85%;
+  padding: var(--cr-space-4) var(--cr-space-6);
   border: var(--cr-border);
   border-radius: var(--cr-radius-panel);
   background: var(--panel-2);
@@ -98,6 +189,7 @@
 
 .agent-message--agent {
   align-self: stretch;
+  width: auto;
   max-width: none;
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   background: color-mix(in srgb, var(--accent) 5%, var(--panel));
@@ -237,8 +329,10 @@
   color: var(--muted);
 }
 
+/* One column for every kind, so what the steps did lines up. */
 .agent-pane__label {
   flex: none;
+  min-width: 10ch;
   color: var(--muted);
   font: 700 var(--cr-conv-text-meta) var(--mono);
   letter-spacing: 0.08em;
@@ -267,16 +361,34 @@
   font-style: italic;
 }
 
+/* Expanded, the thought itself is right below. */
+.agent-pane--expanded[data-pane-kind='thinking'] .agent-pane__summary {
+  visibility: hidden;
+}
+
 /* A call with a path shows the path in place of its summary, with the header's width. */
 .agent-pane__toggle--label {
   flex: none;
+  padding-right: 0;
 }
 
 .agent-pane__path {
   flex: 1;
   min-width: 0;
+}
+
+.agent-pane__path .rich-artifact {
+  display: flex;
+  max-width: 100%;
+}
+
+/* A path too long for the row loses its start, not the file's name: a right-to-left box puts the ellipsis
+   first, around the path in its own order (the <bdi> inside). */
+.agent-pane__clip {
+  min-width: 0;
   overflow: hidden;
-  font-size: var(--cr-conv-text-meta);
+  direction: rtl;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -350,7 +462,7 @@
 /* Indented to the label, past the chevron. */
 .agent-pane__body {
   display: grid;
-  gap: var(--cr-space-4);
+  gap: var(--cr-space-3);
   padding: var(--cr-space-2) var(--cr-space-4) var(--cr-space-4) calc(var(--cr-space-3) * 2 + 12px);
 }
 
@@ -364,7 +476,8 @@
   white-space: pre-wrap;
 }
 
-.agent-tool__output {
+.agent-tool__output,
+.agent-tool__command {
   margin: 0;
   padding: var(--cr-space-4) var(--cr-space-5);
   border-radius: var(--cr-radius-control);
@@ -373,6 +486,43 @@
   font: var(--cr-conv-text-code) / var(--cr-conv-leading-code) var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.agent-tool__caption {
+  margin: 0 0 var(--cr-space-1);
+  color: var(--faint);
+  font: 600 var(--cr-conv-text-meta) / 1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* A shell call: the command and what it printed, in one terminal. */
+.agent-tool__terminal {
+  overflow: hidden;
+  border-radius: var(--cr-radius-control);
+  background: var(--cr-ink-950);
+}
+
+.agent-tool__terminal :is(.agent-tool__command, .agent-tool__output) {
+  border-radius: 0;
+  background: none;
+}
+
+.agent-tool__terminal .agent-tool__section {
+  border-top: 1px solid var(--cr-ink-800);
+}
+
+.agent-tool__terminal .agent-tool__output {
+  color: var(--muted);
+}
+
+.agent-tool__terminal .agent-bounded__toggle {
+  margin: 0 var(--cr-space-5) var(--cr-space-4);
+}
+
+.agent-tool__prompt {
+  color: var(--accent);
+  user-select: none;
 }
 
 .agent-tool__error {
@@ -417,10 +567,20 @@
   width: fit-content;
 }
 
+/* An item's images: a row of tiles of one height; an image alone gets more room. */
 .agent-images {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--cr-space-4);
+  align-items: flex-start;
+  gap: var(--cr-space-3);
+}
+
+.agent-images .rich-image--tile {
+  max-width: 100%;
+}
+
+.agent-images--single .rich-image--tile {
+  --tile-height: 220px;
 }
 
 /* --- Artifact chips and links: existence is checked lazily --- */
@@ -1224,18 +1384,6 @@
   padding: 0 var(--cr-space-2);
 }
 
-.agent-lightbox {
-  display: contents;
-}
-
-.agent-lightbox__image {
-  display: block;
-  max-width: 100%;
-  max-height: 70vh;
-  margin: 0 auto;
-  object-fit: contain;
-}
-
 .agent-context-picker__title {
   padding: 0 var(--cr-space-2);
   color: var(--muted);
@@ -1317,8 +1465,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .agent-composer__grip::after,
+  .agent-conversation__latest,
   .agent-pane__toggle,
   .agent-usage__fill {
     transition: none;
+  }
+
+  .agent-working span {
+    opacity: 0.6;
+    animation: none;
   }
 }

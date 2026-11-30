@@ -74,6 +74,8 @@ export const icons = {
   remove: XIcon,
   stop: XIcon,
   reload: ArrowClockwiseIcon,
+  // The conversation: back to its newest message
+  latest: ArrowDownIcon,
   // The message box: attach context, send, and interrupt the running agent
   attach: PaperclipIcon,
   send: ArrowUpIcon,
