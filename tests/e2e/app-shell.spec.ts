@@ -6,6 +6,7 @@ import { WorkspaceError } from '../../src/main/gateway'
 import { INTERNAL_FAILURE_MESSAGE, toCommandFailure, toFailure } from '../../src/main/ipc/failures'
 import { CanvasCommandError } from '../../src/shared/commands'
 import type { SpadeHostBridge } from '../../src/shared/ipc'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 
 type HostWindow = Window & { spadeHost: SpadeHostBridge }
 
@@ -27,7 +28,7 @@ async function scratchDirectory(name: string): Promise<string> {
 async function launch(userDataDirectory: string): Promise<{ app: ElectronApplication; page: Page }> {
   // The shell's behavior never depends on a Paseo daemon, and tests must not reach a live one.
   const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${userDataDirectory}`],
+    args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userDataDirectory}`],
     env: { ...process.env, SPADE_DISABLE_PASEO: '1' }
   })
   const page = await app.firstWindow()
@@ -152,8 +153,9 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
     expect(globals.bridge).toEqual({
       app: ['getState', 'onState', 'updateSettings'],
       projects: ['changeRoot', 'open', 'remove', 'rename', 'select'],
-      canvas: ['execute', 'get', 'onChanged'],
+      canvas: ['execute', 'get', 'onChanged', 'setOpenDrawers'],
       agents: [
+        'close',
         'expandChild',
         'getRuntimes',
         'getTimeline',
@@ -166,7 +168,10 @@ test('adds only the typed host bridge to the renderer global scope', async () =>
         'refreshConnection',
         'respondToAgentPermission',
         'respondToPermission',
-        'setMode'
+        'setMode',
+        'setModel',
+        'setThinking',
+        'start'
       ],
       files: [
         'copyText',
@@ -190,7 +195,11 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
     const answers = await page.evaluate(async () => {
       const host = (window as unknown as HostWindow).spadeHost as unknown as {
         projects: { select(id: unknown): Promise<unknown>; rename(id: unknown, name: unknown): Promise<unknown> }
-        canvas: { execute(id: unknown, command: unknown): Promise<unknown>; get(id: unknown): Promise<unknown> }
+        canvas: {
+          execute(id: unknown, command: unknown): Promise<unknown>
+          get(id: unknown): Promise<unknown>
+          setOpenDrawers(ids: unknown): Promise<unknown>
+        }
         agents: { prompt(id: unknown, input: unknown): Promise<unknown> }
         app: { updateSettings(patch: unknown): Promise<unknown> }
       }
@@ -204,6 +213,8 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
         }),
         settings: await host.app.updateSettings({ paseoUrl: 7 }),
         prompt: await host.agents.prompt('node', { text: 'hi', extra: true }),
+        drawersNotList: await host.canvas.setOpenDrawers('node'),
+        drawersBadId: await host.canvas.setOpenDrawers(['node', 7]),
         unknownAgent: await host.agents.prompt('node', { text: 'hi' }),
         get: await host.canvas.get(null).then(
           () => 'resolved',
@@ -218,6 +229,8 @@ test('answers invalid bridge calls with failures instead of exceptions', async (
     expect(answers.unknownProject).toMatchObject({ ok: false, error: { code: 'unknown-project' } })
     expect(answers.settings).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
     expect(answers.prompt).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
+    expect(answers.drawersNotList).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
+    expect(answers.drawersBadId).toMatchObject({ ok: false, error: { code: 'invalid-argument' } })
     expect(answers.unknownAgent).toMatchObject({ ok: false, error: { code: 'unknown-node' } })
     expect(answers.get).toMatch(/^invalid-argument: /)
     expect(JSON.stringify(answers)).not.toMatch(/\n\s+at /)

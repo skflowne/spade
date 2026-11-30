@@ -1,3 +1,4 @@
+import { ARRANGEMENTS, type Arrangement } from './arrange'
 import {
   CanvasCommandError,
   type CanvasCommand,
@@ -34,6 +35,15 @@ function nodeCommand<Type extends NodeOnlyType>(type: Type) {
   return (fields: Fields): Extract<CanvasCommand, { type: Type }> => {
     keys(fields, '', ['type', 'nodeId'])
     return { type, nodeId: id(fields.nodeId, 'nodeId') } as Extract<CanvasCommand, { type: Type }>
+  }
+}
+
+type NodesOnlyType = 'collapseNodes' | 'expandNodes' | 'archiveNodes' | 'restoreNodes'
+
+function nodesCommand<Type extends NodesOnlyType>(type: Type) {
+  return (fields: Fields): Extract<CanvasCommand, { type: Type }> => {
+    keys(fields, '', ['type', 'nodeIds'])
+    return { type, nodeIds: ids(fields.nodeIds, 'nodeIds') } as Extract<CanvasCommand, { type: Type }>
   }
 }
 
@@ -99,6 +109,17 @@ const PARSERS: { [Type in CanvasCommandType]: (fields: Fields) => Extract<Canvas
       workspaceId: nullable(fields.workspaceId, 'workspaceId', id)
     }
   },
+  attachResource(fields) {
+    keys(fields, '', ['type', 'nodeId', 'resourceRef', 'config', 'workspaceId', 'title'])
+    return {
+      type: 'attachResource',
+      nodeId: id(fields.nodeId, 'nodeId'),
+      resourceRef: resourceRef(fields.resourceRef, 'resourceRef'),
+      ...(Object.hasOwn(fields, 'config') ? { config: fields.config } : {}),
+      ...optional(fields, 'workspaceId', '', id),
+      ...optional(fields, 'title', '', text)
+    }
+  },
   updateNode(fields) {
     keys(fields, '', ['type', 'nodeId', 'patch'])
     const patch = object(fields.patch, 'patch')
@@ -136,6 +157,17 @@ const PARSERS: { [Type in CanvasCommandType]: (fields: Fields) => Extract<Canvas
       nodeId: id(fields.nodeId, 'nodeId'),
       ...optional(fields, 'branch', '', boolean)
     }
+  },
+  collapseNodes: nodesCommand('collapseNodes'),
+  expandNodes: nodesCommand('expandNodes'),
+  archiveNodes: nodesCommand('archiveNodes'),
+  restoreNodes: nodesCommand('restoreNodes'),
+  arrangeNodes(fields) {
+    keys(fields, '', ['type', 'nodeIds', 'arrangement'])
+    if (!ARRANGEMENTS.includes(fields.arrangement as Arrangement)) {
+      throw invalid('arrangement', `must be one of ${ARRANGEMENTS.join(', ')}`)
+    }
+    return { type: 'arrangeNodes', nodeIds: ids(fields.nodeIds, 'nodeIds'), arrangement: fields.arrangement as Arrangement }
   },
   upsertWorkspace(fields) {
     keys(fields, '', ['type', 'workspace'])
@@ -270,6 +302,11 @@ function text(value: unknown, path: string): string {
 }
 
 const id = text
+
+function ids(value: unknown, path: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) throw invalid(path, 'must be a non-empty array')
+  return value.map((entry: unknown, index) => id(entry, `${path}[${index}]`))
+}
 
 function boolean(value: unknown, path: string): boolean {
   if (typeof value !== 'boolean') throw invalid(path, 'must be a boolean')

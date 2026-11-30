@@ -208,6 +208,7 @@ export class FakeAgentService implements AgentService {
       provider: 'claude',
       model: 'opus',
       mode: 'default',
+      thinkingOptionId: null,
       title: null,
       status: 'running',
       activity: 'running',
@@ -216,6 +217,7 @@ export class FakeAgentService implements AgentService {
       providerSubagents: [],
       children: [],
       lastError: null,
+      usage: null,
       updatedAt: NOW,
       ...runtime
     })
@@ -242,14 +244,21 @@ export class FakeAgentService implements AgentService {
   }
 
   async timeline(nodeId: string): Promise<AgentTimelinePage> {
-    return { nodeId, epoch: null, items: [], olderCursor: null }
+    return { nodeId, epoch: null, items: [], olderCursor: null, turns: [] }
   }
 
-  async prompt(): Promise<void> {}
+  async prompt(): Promise<{ messageId: string }> {
+    return { messageId: 'message-1' }
+  }
+  async startDraft(): Promise<{ messageId: string }> {
+    return { messageId: 'message-1' }
+  }
   async interrupt(): Promise<void> {}
   async respondToPermission(): Promise<void> {}
   async respondToAgentPermission(): Promise<void> {}
   async setAgentMode(): Promise<void> {}
+  async setAgentModel(): Promise<void> {}
+  async setAgentThinkingOption(): Promise<void> {}
 
   async openProviderSubagent(nodeId: string): Promise<{ nodeId: string }> {
     return { nodeId }
@@ -258,6 +267,8 @@ export class FakeAgentService implements AgentService {
   async expandChildAgent(ownerNodeId: string): Promise<{ nodeId: string }> {
     return { nodeId: ownerNodeId }
   }
+
+  async closeAgent(): Promise<void> {}
 
   async spawnChildAgent(callerAgentId: string, input: SpawnedChildAgent['input']): Promise<{ agentId: string }> {
     if (this.spawnFailure) throw this.spawnFailure

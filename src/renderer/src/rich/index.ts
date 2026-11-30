@@ -12,9 +12,11 @@ export { CodeBlock, CodeBlockBody } from './CodeBlock'
 export type {
   AnnotateHandler,
   ArtifactHandler,
+  ImageHandler,
   ImageResolution,
   ImageResolver,
   RichContentHandlers,
+  ShownImage,
   SubmitHandler
 } from './handlers'
 export { HtmlAnswerBlock } from './HtmlAnswerBlock'

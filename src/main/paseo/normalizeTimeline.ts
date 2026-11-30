@@ -4,6 +4,8 @@ import {
   CONVERSATION_MESSAGE_TEXT_LIMIT,
   type ConversationImage,
   type ConversationItem,
+  type TextSize,
+  type ToolCallFacts,
   type ToolCallStatus
 } from '../../shared/agents'
 
@@ -15,6 +17,7 @@ export type PaseoTimelineRow = {
   // First and last canonical sequence the (projected) row covers; absent on legacy rows.
   seqStart?: number
   seqEnd?: number
+  turnId?: string
 }
 
 const SUMMARY_LIMIT = 240
@@ -39,7 +42,7 @@ export function normalizeTimeline(rows: readonly PaseoTimelineRow[], epoch: stri
     byId.set(id, {
       order: row.seqStart ?? Number.MAX_SAFE_INTEGER,
       timestamp: row.timestamp,
-      item: normalizeTimelineItem(row.item, id, row.timestamp)
+      item: normalizeTimelineItem(row.item, id, row.timestamp, row.turnId)
     })
   }
   return [...byId.values()]
@@ -50,13 +53,20 @@ export function normalizeTimeline(rows: readonly PaseoTimelineRow[], epoch: stri
     .map(({ item }) => item)
 }
 
-export function normalizeTimelineItem(value: unknown, id: string, timestamp: string): ConversationItem {
-  const base = { id, timestamp }
+export function normalizeTimelineItem(value: unknown, id: string, timestamp: string, turnId?: string): ConversationItem {
+  const base = { id, timestamp, ...(typeof turnId === 'string' && turnId ? { turnId } : {}) }
   const item: Item = isRecord(value) ? value : { type: typeof value }
   switch (item.type) {
     case 'user_message':
-      // Paseo 0.17 timelines carry no message images; `images` stays empty until they do.
-      return { ...base, kind: 'user-message', text: messageText(item.text), images: [], sender: null }
+      // Paseo keeps only a message's text; the renderer shows the images it sent by `messageId`.
+      return {
+        ...base,
+        kind: 'user-message',
+        text: messageText(item.text),
+        images: [],
+        sender: null,
+        messageId: typeof item.clientMessageId === 'string' && item.clientMessageId ? item.clientMessageId : null
+      }
     case 'assistant_message':
       return { ...base, kind: 'assistant-message', text: messageText(item.text), images: [] }
     case 'reasoning':
@@ -71,7 +81,8 @@ export function normalizeTimelineItem(value: unknown, id: string, timestamp: str
           kind: 'user-message',
           text: messageText(agentMessage.text),
           images: [],
-          sender: { agentId: sender.id, title: typeof sender.title === 'string' ? sender.title : null }
+          sender: { agentId: sender.id, title: typeof sender.title === 'string' ? sender.title : null },
+          messageId: null
         }
       }
       return { ...base, ...toolCall(item) }
@@ -127,21 +138,29 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
     error: item.status === 'failed' ? nullableBounded(errorText(item.error)) : null,
     diff: null,
     path: null,
-    images: []
+    images: [],
+    size: null,
+    facts: {}
   }
   const text = (key: string): string | null => (typeof detail[key] === 'string' ? (detail[key] as string) : null)
+  const count = (key: string): number | undefined => {
+    const value = detail[key]
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+  }
+  // Output and diff are measured whole, before they are bounded.
+  const withOutput = (output: string | null) => ({ output: nullableBounded(output), size: output === null ? null : textSize(output) })
 
   switch (detail.type) {
     case 'shell': {
       const command = text('command') ?? ''
-      const exitCode = typeof detail.exitCode === 'number' && detail.exitCode !== 0 ? `\n[exit code ${detail.exitCode}]` : ''
-      const output = text('output')
+      const exitCode = typeof detail.exitCode === 'number' && Number.isInteger(detail.exitCode) ? detail.exitCode : undefined
       return {
         ...fields,
         toolKind: 'shell',
         summary: summary(command, name),
         input: nullableBounded(command),
-        output: output === null && !exitCode ? null : bounded(`${output ?? ''}${exitCode}`)
+        ...withOutput(text('output')),
+        facts: definedOnly({ exitCode })
       }
     }
     case 'read': {
@@ -150,16 +169,17 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         ...fields,
         toolKind: 'read',
         summary: summary(path, name),
-        output: nullableBounded(text('content')),
+        ...withOutput(text('content')),
         path,
-        images: path ? imageFromPath(path) : []
+        images: path ? imageFromPath(path) : [],
+        facts: definedOnly({ offset: count('offset'), limit: count('limit') })
       }
     }
     case 'edit': {
       const path = text('filePath')
       const providerDiff = text('unifiedDiff')
       const derived = providerDiff ?? (text('newString') !== null ? deriveDiff(path ?? '', text('oldString') ?? '', text('newString')!) : null)
-      return { ...fields, toolKind: 'edit', summary: summary(path, name), path, diff: nullableBounded(derived) }
+      return { ...fields, toolKind: 'edit', summary: summary(path, name), path, ...withDiff(derived) }
     }
     case 'write': {
       const path = text('filePath')
@@ -169,7 +189,7 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         toolKind: 'edit',
         summary: summary(path, name),
         path,
-        diff: content === null ? null : bounded(deriveDiff(path ?? '', null, content))
+        ...withDiff(content === null ? null : deriveDiff(path ?? '', null, content))
       }
     }
     case 'search': {
@@ -179,7 +199,20 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         ? detail.webResults.filter(isRecord).map((result) => `${String(result.title)} — ${String(result.url)}`)
         : []
       const output = text('content') ?? (files.length ? files.join('\n') : links.length ? links.join('\n') : null)
-      return { ...fields, toolKind: 'search', summary: summary(query, name), input: nullableBounded(query), output: nullableBounded(output) }
+      const seconds = count('durationSeconds')
+      return {
+        ...fields,
+        toolKind: 'search',
+        summary: summary(query, name),
+        input: nullableBounded(query),
+        ...withOutput(output),
+        facts: definedOnly({
+          files: count('numFiles'),
+          matches: count('numMatches'),
+          truncated: typeof detail.truncated === 'boolean' ? detail.truncated : undefined,
+          durationMs: count('durationMs') ?? (seconds === undefined ? undefined : seconds * 1000)
+        })
+      }
     }
     case 'fetch':
       return {
@@ -187,7 +220,13 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         toolKind: 'fetch',
         summary: summary(text('url'), name),
         input: nullableBounded(text('prompt')),
-        output: nullableBounded(text('result'))
+        ...withOutput(text('result')),
+        facts: definedOnly({
+          httpStatus: count('code'),
+          httpStatusText: text('codeText') || undefined,
+          bytes: count('bytes'),
+          durationMs: count('durationMs')
+        })
       }
     case 'sub_agent': {
       const description = text('description')
@@ -196,15 +235,16 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         toolKind: 'subagent',
         summary: summary(description ?? text('subAgentType'), name),
         input: nullableBounded(description),
-        output: nullableBounded(text('log') || null)
+        ...withOutput(text('log') || null),
+        facts: definedOnly({ actions: Array.isArray(detail.actions) ? detail.actions.length : undefined })
       }
     }
     case 'plain_text':
-      return { ...fields, summary: summary(text('label') ?? text('text'), name), output: nullableBounded(text('text')) }
+      return { ...fields, summary: summary(text('label') ?? text('text'), name), ...withOutput(text('text')) }
     case 'plan':
-      return { ...fields, summary: summary(text('text'), name), output: nullableBounded(text('text')) }
+      return { ...fields, summary: summary(text('text'), name), ...withOutput(text('text')) }
     case 'worktree_setup':
-      return { ...fields, summary: summary(`Set up worktree ${text('branchName') ?? ''}`, name), output: nullableBounded(text('log')) }
+      return { ...fields, summary: summary(`Set up worktree ${text('branchName') ?? ''}`, name), ...withOutput(text('log')) }
     default: {
       const input = detail.input === undefined || detail.input === null ? null : stableStringify(detail.input)
       const images: ConversationImage[] = []
@@ -219,10 +259,40 @@ function toolCall(item: Item): Omit<ToolCallFields, 'id' | 'timestamp'> {
         summary: summary(input ? `${name} ${input}` : name, name),
         input: nullableBounded(input),
         output: nullableBounded(output),
+        size: outputText === null ? null : textSize(outputText),
         images
       }
     }
   }
+}
+
+function withDiff(diff: string | null): Pick<ToolCallFields, 'diff' | 'size' | 'facts'> {
+  if (diff === null) return { diff: null, size: null, facts: {} }
+  let linesAdded = 0
+  let linesRemoved = 0
+  // Only hunk lines count; a file header (`--- a/x` then `+++ b/x`) may also follow earlier hunks.
+  const lines = diff.split('\n')
+  let inHunk = false
+  for (const [index, line] of lines.entries()) {
+    if (line.startsWith('@@')) inHunk = true
+    else if (line.startsWith('diff ') || (line.startsWith('--- ') && lines[index + 1]?.startsWith('+++ '))) inHunk = false
+    else if (inHunk && line.startsWith('+')) linesAdded += 1
+    else if (inHunk && line.startsWith('-')) linesRemoved += 1
+  }
+  return { diff: bounded(diff), size: textSize(diff), facts: { linesAdded, linesRemoved } }
+}
+
+// Lines as an editor numbers them: a final newline does not start another line.
+export function textSize(text: string): TextSize {
+  if (text.length === 0) return { lines: 0, approxTokens: 0 }
+  let lines = 1
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) lines += 1
+  if (text.endsWith('\n')) lines -= 1
+  return { lines, approxTokens: Math.ceil(text.length / 4) }
+}
+
+function definedOnly(facts: ToolCallFacts): ToolCallFacts {
+  return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined)) as ToolCallFacts
 }
 
 // One hunk: shared leading and trailing lines become context, the rest is replaced.

@@ -209,11 +209,12 @@
 <p>Projects, trees, and automatic placement are implemented. Group containers are the next brick (B6) and remain planned.</p>
 <ul>
 <li>Each project owns one canvas, which is the authoritative spatial surface for its nodes and edges. No record spans two canvases.</li>
-<li>The sidebar is a derived project list and canvas switcher with running-agent and attention counts. It owns no state beyond the selected project.</li>
+<li>The sidebar is a derived project list and canvas switcher with running-agent and attention counts. It owns no state beyond the selected project. The open canvas renders its own section into a slot in the sidebar (search, side panel toggles, keyboard shortcuts) and keeps that section's state.</li>
 <li>Structure is a forest of <code>child</code> edges; a branch is a derived view of one node and its descendants. One generic tree mechanic in <code>src/shared/tree.ts</code> serves every node type, including agents and sub-agents.</li>
 <li>Agents read the graph, and change it when the user asks, through the same commands as the user, via the <code>spade</code> CLI taught by a skill, not MCP. When an agent names no target, a spawned node becomes a child of the agent's own node, or of its nearest expanded owner's node while it is collapsed.</li>
-<li>Automatic placement of new nodes is one pure shared function that never overlaps nodes and never moves existing nodes.</li>
-<li>Node chrome and inactive node bodies keep canvas pan and zoom; a body captures wheel and pointer input only after the user activates it, until Escape, a click elsewhere, or the node is collapsed, hidden, archived, or removed.</li>
+<li>Automatic placement of new nodes is one pure shared function that never overlaps nodes or their open side drawers and never moves existing nodes. Open drawers are renderer session state; the window reports them to the gateway, which hands them to placement with every command. A node the user creates at a right-clicked point carries that position in its creation command, and placement does not run for it.</li>
+<li>The selection is renderer session state, kept on React Flow's nodes; it is never stored. Bulk actions on it are single canvas commands that name the selected nodes (<code>arrangeNodes</code>, <code>collapseNodes</code>, <code>expandNodes</code>, <code>archiveNodes</code>, <code>restoreNodes</code>), applied by the shared reducer like any other; the arranging math is a pure shared function in <code>src/shared/arrange.ts</code>, beside placement. The control server does not accept these commands from the CLI.</li>
+<li>Node chrome and inactive node bodies keep canvas pan and zoom; a body captures wheel and pointer input only after the user activates it, until Escape, a click elsewhere, or the node is collapsed, hidden, archived, or removed. The wrapper marks an active body <code>nodrag nowheel nopan</code>, so React Flow ignores the wheel, pinch, and drags there; an image body then zooms and pans its image.</li>
 <li><strong>Planned (B6):</strong> a shared Group container that owns child bounds, nesting, movement, navigation gutters, and <code>Fit</code> / <code>Full height</code> for groups within one canvas. Group membership will be explicit; overlapping a group never changes it. There is no Project container and groups never separate projects.</li>
 </ul>
 
@@ -235,7 +236,7 @@
   <div class="architecture-diagram-wrap">
     <svg class="architecture-diagram" viewBox="0 0 1120 600" role="img" aria-labelledby="ownership-title ownership-desc">
       <title id="ownership-title">Agent ownership, identity, and spawning between SPADE and Paseo</title>
-      <desc id="ownership-desc">The Paseo daemon manages agents: it records each agent's parent, status, mode, and permissions, runs the agents, and carries their messages to each other. The agent service in SPADE's main process follows every agent shown on a canvas and, recursively, every agent Paseo reports as its child, over WebSocket, and creates no nodes on its own. In the renderer, an owner agent node shows status, mode, and badges for what its collapsed children wait on; its Agents pane, a drawer on the node's right edge, lists the collapsed children with status, mode, and permissions, and expands one. An expanded child is a node joined to its owner by a delegated child edge, and Collapse into owner removes it again. An agent the user creates from an agent node is a new tree placed next to it, not connected. The pane reaches the agent service over IPC. Agents call the control server with the spade CLI over HTTP; the control server resolves the caller through Paseo by its PASEO_AGENT_ID, answers reads without identity, and turns spade spawn agent into a Paseo agent whose parent is the caller.</desc>
+      <desc id="ownership-desc">The Paseo daemon manages agents: it records each agent's parent, status, mode, and permissions, runs the agents, and carries their messages to each other. The agent service in SPADE's main process follows every agent shown on a canvas and, recursively, every agent Paseo reports as its child, over WebSocket, and creates no nodes on its own. In the renderer, an owner agent node shows status, mode, and badges for what its collapsed children wait on; its Agents pane, a drawer on the node's right edge, lists the collapsed children with status, mode, and permissions, and expands one. An expanded child is a node joined to its owner by a delegated child edge, and its close button or Collapse into owner removes it again. Closing an agent archives it in Paseo through the agent service and removes its node. An agent the user creates from an agent node is a new tree placed next to it, not connected. The pane reaches the agent service over IPC. Agents call the control server with the spade CLI over HTTP; the control server resolves the caller through Paseo by its PASEO_AGENT_ID, answers reads without identity, and turns spade spawn agent into a Paseo agent whose parent is the caller.</desc>
       <defs>
         <marker id="ownership-arrow" class="diagram-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 0 0 L 10 5 L 0 10 z"></path>
@@ -263,7 +264,7 @@
       <rect class="diagram-box" x="40" y="340" width="170" height="100" rx="12"></rect>
       <text class="diagram-kicker" x="60" y="368">AGENT NODE</text>
       <text class="diagram-title" x="60" y="396">Child</text>
-      <text class="diagram-copy" x="60" y="420">Collapse into owner</text>
+      <text class="diagram-copy" x="60" y="420">✕ · Collapse into owner</text>
 
       <rect class="diagram-box diagram-box--neutral" x="40" y="470" width="305" height="75" rx="12"></rect>
       <text class="diagram-kicker" x="60" y="498">AGENT THE USER CREATES</text>
@@ -328,7 +329,8 @@
 <li><strong>Identity.</strong> The control server resolves <code>PASEO_AGENT_ID</code> through the agent service, which walks Paseo's parent chain to the nearest agent with a node on a canvas. The actor carries the agent ID, and its node only while it is expanded. A caller with no shown owner is <code>unknown-agent</code>; a change without identity is <code>identity-required</code>.</li>
 <li><strong>Spawning.</strong> <code>spade spawn agent</code> forwards to Paseo with the caller as parent, in the caller's directory. SPADE fills in only the user's saved default provider when the caller names none, and, only then, the saved default model when the caller names no model. The new agent appears in its owner's list; no canvas command runs.</li>
 <li><strong>Following.</strong> The agent service keeps runtimes per node, each listing the node's direct Paseo children; a collapsed child carries its own children, so anything waiting on the user surfaces on the nearest expanded owner. Permission and mode operations take an agent, so they work on a collapsed child.</li>
-<li><strong>Expanding and collapsing.</strong> <code>Expand</code> adds a node for the child with a <code>delegated</code> edge from its owner, attributed to the user. <code>Collapse into owner</code> is <code>removeNode</code>, which also removes the delegated agent nodes below it; other nodes move to the nearest surviving ancestor.</li>
+<li><strong>Expanding and collapsing.</strong> <code>Expand</code> adds a node for the child with a <code>delegated</code> edge from its owner, attributed to the user. <code>Collapse into owner</code>, also the child's ✕, is <code>removeNode</code>, which also removes the delegated agent nodes below it; other nodes move to the nearest surviving ancestor.</li>
+<li><strong>Closing.</strong> <code>Close agent</code> calls the agent service (<code>closeAgent</code>), which archives the agent through the Paseo adapter, as closing its tab in Paseo does, then runs <code>removeNode</code>. An agent Paseo no longer has, or has already archived, only loses its node; one Paseo cannot archive keeps it.</li>
 </ul>
 
 <h2 id="entity-integration-boundary">Entity and integration boundary</h2>
@@ -362,7 +364,7 @@
       <rect class="diagram-box" x="55" y="320" width="290" height="140" rx="12"></rect>
       <text class="diagram-kicker" x="80" y="352">PER TYPE · RENDERER</text>
       <text class="diagram-title" x="80" y="384">Entity renderer</text>
-      <text class="diagram-copy" x="80" y="410">Body · create form · status</text>
+      <text class="diagram-copy" x="80" y="410">Body · create form or draft · status</text>
       <text class="diagram-copy" x="80" y="433">Side drawer · menu actions</text>
 
       <rect class="diagram-box" x="405" y="320" width="290" height="140" rx="12"></rect>
@@ -413,8 +415,8 @@
 </thead>
 <tbody>
 <tr><td><code>note</code></td><td><code>{ body }</code>; 320×200</td><td>None; the node has no resource</td><td>Editable text</td></tr>
-<tr><td><code>agent</code></td><td><code>{ provider, model, mode, prompt }</code>; 640×720, collapsed 320×96</td><td>The agent service spawns the Paseo agent in the project root, and archives it again if the creation command fails; <code>paseo · agent</code></td><td>Conversation, composer with context selection, mode, permissions, artifacts; the <code>Agents</code> drawer lists Paseo children and provider sub-agents</td></tr>
-<tr><td><code>image</code></td><td><code>{ source: path | asset, caption? }</code>; 560×420 until the image is measured</td><td>The file service resolves the path and fits the size to the image; no resource reference, the config is the source of truth</td><td>Image with reload, reveal, copy path, and full-size view</td></tr>
+<tr><td><code>agent</code></td><td><code>{ provider, model, mode, thinking, prompt }</code>; 640×720, collapsed 320×96</td><td>A user's node without a prompt is a draft with no resource. The agent service spawns the Paseo agent in the project root, for a draft on its first message (<code>agents.start</code>, then <code>attachResource</code>), and archives it again if the command that records it fails or when the user closes the agent; <code>paseo · agent</code></td><td>No create form: a draft node at once. Conversation, a composer box with a toolbar (attach context, provider, model, thinking option, mode, usage meter, interrupt, send) that grows with its text, permissions, artifacts; the <code>Agents</code> drawer lists Paseo children and provider sub-agents</td></tr>
+<tr><td><code>image</code></td><td><code>{ source: path | asset, caption? }</code>; 560×420 until the image is measured</td><td>The file service resolves the path and fits the size to the image; no resource reference, the config is the source of truth</td><td>Image with zoom and pan, <code>Fit</code> and <code>1:1</code>, reload, reveal, copy path, a full-size view with the same zoom, and node actions that resize the node to the image or back to fit through <code>resizeNode</code></td></tr>
 <tr><td><code>webpage</code></td><td><code>{ url }</code>, http or https; 960×640</td><td>The file service normalizes the URL; no resource reference, the config is the source of truth</td><td>Guest <code>&lt;webview&gt;</code> with address bar and navigation</td></tr>
 </tbody>
 </table>
@@ -424,7 +426,7 @@
 <li>The generic canvas owns node position, size, selection, connections, lifecycle, and viewport navigation. Groups will add containment and nesting.</li>
 <li>Node chrome and non-interactive surfaces never trap canvas zoom-in/out; interactive content captures input only while active. Groups will preserve navigation gutters between children.</li>
 <li>Group will own reusable containment geometry as a visual hull; a project is a root directory with its own canvas, not a container.</li>
-<li>The sidebar reads shared records and agent runtimes to switch canvases; it does not own a parallel navigation or persistence model.</li>
+<li>The sidebar reads shared records and agent runtimes to switch canvases; it does not own a parallel navigation or persistence model. The canvas section inside it belongs to the canvas.</li>
 <li>An entity renderer owns only the content and actions specific to its node type. Tree behavior and placement never depend on the entity type.</li>
 <li>Shared records and the command set in <code>src/shared</code> are the common contract across the renderer, the main process, and the CLI.</li>
 <li>Every canvas change from the user, an agent, or reconciliation goes through the workspace gateway, with its actor.</li>

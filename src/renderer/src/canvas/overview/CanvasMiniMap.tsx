@@ -1,14 +1,24 @@
 import { useCallback } from 'react'
 import { MiniMap, useReactFlow } from '@xyflow/react'
+import type { Size } from '@shared/domain'
 import { useSession, useStoreState } from '../../store/hooks'
 import type { EntityFlowNode } from '../EntityNode'
 
-const MINIMAP_SIZE = { width: 220, height: 150 }
-const MINIMAP_MARGIN = 15
+export const MINIMAP_SIZE = { width: 220, height: 150 }
+export const MINIMAP_MARGIN = 15
+// The view controls sit on top of the minimap, as wide as it, and stay in the corner when it is hidden.
+export const VIEW_CONTROLS_HEIGHT = 32
+export const VIEW_CONTROLS_GAP = 6
 
-// The strip along the canvas's bottom edge that the shown minimap covers, in screen pixels. Fitting keeps nodes
-// above it, or the minimap would take the pointer from their bottom edge and resize grips.
-export const MINIMAP_BAND = MINIMAP_SIZE.height + MINIMAP_MARGIN
+// The rectangle in the canvas's bottom-right corner that the overview (the view controls, and the minimap when
+// shown) covers, with its margins to the canvas edges, in screen pixels. Fitting and focusing keep nodes clear
+// of it, or the overview would take the pointer from their edges and resize grips.
+export function overviewSize(minimap: boolean): Size {
+  return {
+    width: MINIMAP_MARGIN + MINIMAP_SIZE.width,
+    height: MINIMAP_MARGIN + VIEW_CONTROLS_HEIGHT + (minimap ? VIEW_CONTROLS_GAP + MINIMAP_SIZE.height : 0)
+  }
+}
 
 // The overview (plan §12): simplified node rectangles colored by entity type, agents tinted by their activity.
 // Clicking or dragging moves the viewport there without recording a focus move.

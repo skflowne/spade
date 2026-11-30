@@ -166,6 +166,20 @@ test.describe('creation', () => {
     expectError(() => session.root(note(), { nodeId: 'same' }), 'invalid-command')
   })
 
+  test('creation keeps new nodes clear of the side drawers the context reports open', () => {
+    const session = new Session()
+    const root = session.root(agentSeed())
+    const first = session.child(root, agentSeed())
+    // first's drawer hangs 6 past its right edge, 360 wide: the next sibling starts past it.
+    const second = session.run(
+      { type: 'spawnChild', sourceNodeId: root, node: agentSeed(), origin: 'delegated' },
+      { openDrawers: [first] }
+    )
+    expect(session.node(second.nodeId!).position).toEqual({ x: 640 + 6 + 360 + 96, y: 720 + 160 })
+    const tree = session.run({ type: 'startTree', node: note() }, { openDrawers: [second.nodeId!] })
+    expect(session.node(tree.nodeId!).position).toEqual({ x: 1102 + 640 + 6 + 360 + 240, y: 0 })
+  })
+
   test('spawnChild defaults to a child of the source, placed to its right, inheriting its workspace', () => {
     const session = new Session()
     session.run({ type: 'upsertWorkspace', workspace: { id: 'ws', cwd: 'C:\\p', name: 'p' } })
@@ -179,7 +193,7 @@ test.describe('creation', () => {
     })
 
     const child = session.node(outcome.nodeId!)
-    expect(child.position).toEqual({ x: 640 + 160, y: 0 })
+    expect(child.position).toEqual({ x: 0, y: 720 + 160 })
     expect(child.workspaceId).toBe('ws')
     expect(child.title).toBe('Image')
     const edge = session.canvas.edges.find((candidate) => candidate.id === outcome.edgeId)
@@ -461,6 +475,96 @@ test.describe('node state', () => {
     expect(flags()).toEqual([off, off, off])
   })
 
+  test('bulk collapse, expand, archive, and restore flag each named node alone, recording the nodes that changed', () => {
+    const session = new Session()
+    const a = session.root()
+    const b = session.child(a)
+    const c = session.root()
+    const start = session.canvas.activity.length
+    const flags = () => session.canvas.nodes.map(({ collapsed, archived }) => ({ collapsed, archived }))
+    const off = { collapsed: false, archived: false }
+
+    session.run({ type: 'collapseNodes', nodeIds: [a, c] }, { now: T1 })
+    expect(flags()).toEqual([{ ...off, collapsed: true }, off, { ...off, collapsed: true }])
+    expect(session.node(a).updatedAt).toBe(T1)
+    expect(session.node(b).updatedAt).toBe(T0)
+    expect(session.canvas.activity.at(-1)).toMatchObject({ command: 'collapseNodes', summary: 'Collapsed 2 nodes', nodeIds: [a, c] })
+
+    // Only what changes is recorded: a is collapsed already.
+    session.run({ type: 'collapseNodes', nodeIds: [a, b] })
+    expect(session.canvas.activity.at(-1)).toMatchObject({ summary: 'Collapsed "Note"', nodeIds: [b] })
+    session.run({ type: 'expandNodes', nodeIds: [a, b, c] })
+    expect(flags()).toEqual([off, off, off])
+
+    // Archiving a parent leaves its children alone.
+    session.run({ type: 'archiveNodes', nodeIds: [a, c] })
+    expect(flags()).toEqual([{ ...off, archived: true }, off, { ...off, archived: true }])
+    const archived = session.canvas
+    session.run({ type: 'archiveNodes', nodeIds: [c, a] })
+    expect(session.canvas).toBe(archived)
+    session.run({ type: 'restoreNodes', nodeIds: [a, c] })
+    expect(flags()).toEqual([off, off, off])
+
+    expect(session.canvas.activity.slice(start).map(({ command, nodeIds }) => [command, nodeIds.length])).toEqual([
+      ['collapseNodes', 2],
+      ['collapseNodes', 1],
+      ['expandNodes', 3],
+      ['archiveNodes', 2],
+      ['restoreNodes', 2]
+    ])
+    const before = session.canvas
+    expectError(() => session.run({ type: 'archiveNodes', nodeIds: [a, 'ghost'] }), 'unknown-node')
+    expect(session.canvas).toBe(before)
+  })
+
+  test('arrangeNodes lines up the nodes as drawn, or sizes their expanded footprints alike, as one recorded change', () => {
+    const session = new Session()
+    const a = session.root()
+    const b = session.root(agentSeed())
+    const c = session.root(note('c', { collapsed: true }))
+    session.run({
+      type: 'moveNodes',
+      moves: [
+        { nodeId: b, position: { x: 1000, y: 50 } },
+        { nodeId: c, position: { x: 100, y: 900 } }
+      ]
+    })
+    const start = session.canvas.activity.length
+
+    // The lowest bottom edge is the collapsed note's, 900 + 96: it stays, the others move down to it.
+    session.run({ type: 'arrangeNodes', nodeIds: [a, b, c], arrangement: 'align-bottom' }, { now: T1 })
+    expect(session.canvas.nodes.map(({ position }) => position)).toEqual([
+      { x: 0, y: 996 - SIZES.note.height },
+      { x: 1000, y: 996 - SIZES.agent.height },
+      { x: 100, y: 900 }
+    ])
+    expect(session.node(a).size).toBeUndefined()
+    expect(session.node(c).updatedAt).toBe(T0)
+    expect(session.canvas.activity.at(-1)).toMatchObject({
+      actor: user,
+      command: 'arrangeNodes',
+      summary: 'Aligned 2 nodes to the bottom',
+      nodeIds: [a, b]
+    })
+
+    const aligned = session.canvas
+    session.run({ type: 'arrangeNodes', nodeIds: [c, b, a, a], arrangement: 'align-bottom' })
+    expect(session.canvas).toBe(aligned)
+
+    // The agent's default size is the largest; the collapsed note takes it as its expanded size and stays collapsed.
+    session.run({ type: 'arrangeNodes', nodeIds: [a, b, c], arrangement: 'same-size' })
+    expect(session.canvas.nodes.map(({ size, collapsed }) => ({ size, collapsed }))).toEqual([
+      { size: SIZES.agent, collapsed: false },
+      { size: undefined, collapsed: false },
+      { size: SIZES.agent, collapsed: true }
+    ])
+    expect(session.node(a).position).toEqual({ x: 0, y: 996 - SIZES.note.height })
+    expect(session.canvas.activity.at(-1)).toMatchObject({ summary: 'Gave 2 nodes the same size', nodeIds: [a, c] })
+    expect(session.canvas.activity.length).toBe(start + 2)
+
+    expectError(() => session.run({ type: 'arrangeNodes', nodeIds: [a, 'ghost'], arrangement: 'tidy-grid' }), 'unknown-node')
+  })
+
   test('state commands reject unknown nodes', () => {
     const session = new Session()
     for (const type of ['collapseNode', 'expandBranch', 'archiveBranch', 'removeNode', 'removeBranch'] as const) {
@@ -476,7 +580,7 @@ test.describe('node state', () => {
     session.run({ type: 'resizeNode', nodeId: b, size: { width: 400, height: 300 } }, { now: T1 })
 
     expect(session.node(a)).toMatchObject({ position: { x: 5, y: 6 }, updatedAt: T1 })
-    expect(session.node(b)).toMatchObject({ position: { x: 0, y: 440 }, size: { width: 400, height: 300 } })
+    expect(session.node(b)).toMatchObject({ position: { x: 560, y: 0 }, size: { width: 400, height: 300 } })
     expectError(() => session.run({ type: 'moveNodes', moves: [{ nodeId: 'ghost', position: { x: 0, y: 0 } }] }), 'unknown-node')
   })
 
@@ -644,11 +748,11 @@ test.describe('automatic placement across many spawns', () => {
         expect(separated(rectOf(fresh), rectOf(other), gap), `${id} vs ${other.id}`).toBe(true)
       }
 
-      // Children start one parent spacing to the right of their parent.
+      // Children start one parent spacing below their parent.
       if (actualParent !== null) {
         const parentRect = rectOf(session.node(actualParent))
-        expect(fresh.position.x).toBe(parentRect.x + parentRect.width + 160)
-        expect(fresh.position.y).toBeGreaterThanOrEqual(parentRect.y)
+        expect(fresh.position.y).toBe(parentRect.y + parentRect.height + 160)
+        expect(fresh.position.x).toBeGreaterThanOrEqual(parentRect.x)
       }
       return id
     }
@@ -666,7 +770,7 @@ test.describe('automatic placement across many spawns', () => {
 
     // The user drags a node away; later spawns, including its own children, never reposition it.
     const moved = t1b
-    session.run({ type: 'moveNodes', moves: [{ nodeId: t1b, position: { x: 6000, y: -2000 } }] })
+    session.run({ type: 'moveNodes', moves: [{ nodeId: t1b, position: { x: -2000, y: 6000 } }] })
     spawn(t1b, 0)
     spawn(t1b, 3)
     const t3 = spawn(null, 2)
@@ -688,7 +792,7 @@ test.describe('automatic placement across many spawns', () => {
     expect(new Set(session.canvas.nodes.map((node) => node.entityType))).toEqual(
       new Set(['note', 'agent', 'image', 'webpage'])
     )
-    expect(session.node(moved).position).toEqual({ x: 6000, y: -2000 })
+    expect(session.node(moved).position).toEqual({ x: -2000, y: 6000 })
 
     const nodes = session.canvas.nodes
     for (let i = 0; i < nodes.length; i += 1) {
@@ -697,14 +801,14 @@ test.describe('automatic placement across many spawns', () => {
       }
     }
 
-    // Siblings stack downward in creation order.
+    // Siblings line up left to right in creation order.
     for (const parent of new Set(placed.map((entry) => entry.parent))) {
       if (parent === null) continue
       const siblings = placed.filter((entry) => entry.parent === parent).map((entry) => session.node(entry.id))
       const autoPlaced = siblings.filter((node) => node.id !== moved)
       for (let index = 1; index < autoPlaced.length; index += 1) {
-        expect(autoPlaced[index].position.y).toBeGreaterThanOrEqual(
-          autoPlaced[index - 1].position.y + rectOf(autoPlaced[index - 1]).height + 96
+        expect(autoPlaced[index].position.x).toBeGreaterThanOrEqual(
+          autoPlaced[index - 1].position.x + rectOf(autoPlaced[index - 1]).width + 96
         )
       }
     }

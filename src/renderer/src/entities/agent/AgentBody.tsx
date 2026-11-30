@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { PASEO_PROVIDER_SUBAGENT_KIND, type AgentConfig } from '@shared/builtinEntities'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { PASEO_PROVIDER_SUBAGENT_KIND, isDraftAgent, type AgentConfig } from '@shared/builtinEntities'
 import type { PermissionBehavior } from '@shared/agents'
 import { DEFAULT_CONVERSATION_EXPANSION } from '@shared/domain'
 import { useCanvasActions } from '../../canvas/CanvasContext'
@@ -7,22 +7,23 @@ import { focusNodeHeader } from '../../canvas/nodeFocus'
 import type { AnnotateHandler, SubmitHandler } from '../../rich'
 import { useAgentRuntime, useAppState } from '../../store/hooks'
 import type { EntityBodyProps } from '../types'
+import { AgentSettings, DraftAgentSettings } from './AgentSettings'
 import { ArtifactLayer } from './ArtifactLayer'
 import { Composer } from './Composer'
 import { ConversationContext, type ConversationServices } from './ConversationContext'
 import { ConversationView } from './ConversationView'
 import { conversationState } from './conversationState'
-import { effectiveExpansion, type ExpansionOverride } from './expansion'
-import { ExpansionControl } from './ExpansionControl'
-import { ModeSelect } from './ModeSelect'
+import type { DraftSettings } from './draftSettings'
 import { Permissions } from './Permissions'
-import { agentStatusOf, lastAssistantExcerpt, promptBlockReason, runtimeIdentity } from './status'
+import { agentStatusOf, lastAssistantExcerpt, promptBlockReason } from './status'
 import { openSubagentNode } from './Subagents'
+import { imageDataUrl, withSentImages, type DraftImage } from './promptImages'
 import { createAnswerSubmitter } from './submission'
 import { useTimeline } from './useTimeline'
 
 const PREVIEW_PAGE_LIMIT = 12
 const PREVIEW_EXCERPT_LIMIT = 280
+const NO_TURNS = {}
 
 export function AgentBody(props: EntityBodyProps<AgentConfig>): React.JSX.Element {
   return props.detail === 'preview' ? <AgentPreview {...props} /> : <AgentConversation {...props} />
@@ -38,30 +39,59 @@ function AgentPreview({ node }: EntityBodyProps<AgentConfig>): React.JSX.Element
   const excerpt = answer ? lastAssistantExcerpt([answer], PREVIEW_EXCERPT_LIMIT) : null
   return (
     <div className="agent-preview" data-testid="agent-preview">
-      <p className="agent-preview__status">{runtime ? agentStatusOf(runtime).description : (node.cachedPresentation?.summary ?? 'No status yet')}</p>
+      <p className="agent-preview__status">
+        {isDraftAgent(node)
+          ? 'Draft: its first message starts it.'
+          : runtime
+            ? agentStatusOf(runtime).description
+            : (node.cachedPresentation?.summary ?? 'No status yet')}
+      </p>
       <p className="agent-preview__excerpt">{excerpt ?? 'No answer yet.'}</p>
     </div>
   )
 }
 
-function AgentConversation({ node, config, project, host }: EntityBodyProps<AgentConfig>): React.JSX.Element {
+// The conversation, or for a draft its setup: the same composer either way, so what the user wrote stays put while
+// the first message starts the agent.
+function AgentConversation({ node, config, project, host, active }: EntityBodyProps<AgentConfig>): React.JSX.Element {
   const runtime = useAgentRuntime(node.id)
   const app = useAppState()
-  const timeline = useTimeline(node.id, runtime?.resourceState ?? null)
-  const global = app?.settings.conversationExpansion ?? DEFAULT_CONVERSATION_EXPANSION
-  const override = useOverride(config.expansion)
-  const expansion = useMemo(() => effectiveExpansion(global, override.value), [global, override.value])
-  const blocked = promptBlockReason(node, runtime)
+  const draft = isDraftAgent(node)
+  const timeline = useTimeline(node.id, runtime?.resourceState ?? null, undefined, !draft)
+  const expansion = app?.settings.conversationExpansion ?? DEFAULT_CONVERSATION_EXPANSION
+  const blocked = draft ? null : promptBlockReason(node, runtime)
   const annotations = conversationState(node.id).annotations
-  const latest = useRef({ blocked, nodeId: node.id })
-  latest.current = { blocked, nodeId: node.id }
+  const latest = useRef({ blocked, nodeId: node.id, draft, config })
+  latest.current = { blocked, nodeId: node.id, draft, config }
   const notify = useCallback((message: string) => host.notify(message), [host])
 
-  const prompt = useCallback(async (text: string, contextNodeIds?: string[]): Promise<string | null> => {
-    const result = await window.spadeHost.agents
-      .prompt(latest.current.nodeId, contextNodeIds && contextNodeIds.length > 0 ? { text, contextNodeIds } : { text })
-      .catch((reason: unknown) => ({ ok: false as const, error: { code: 'failed', message: String(reason) } }))
-    return result.ok ? null : result.error.message
+  const [sentImages, setSentImages] = useState(() => conversationState(node.id).sentImages)
+  const prompt = useCallback(async (text: string, contextNodeIds?: string[], images?: readonly DraftImage[]): Promise<string | null> => {
+    const { nodeId, draft: starting, config: settings } = latest.current
+    const input = {
+      text,
+      ...(contextNodeIds && contextNodeIds.length > 0 ? { contextNodeIds } : {}),
+      ...(images && images.length > 0 ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {})
+    }
+    const result = await (starting ? window.spadeHost.agents.start(nodeId, input) : window.spadeHost.agents.prompt(nodeId, input)).catch(
+      (reason: unknown) => ({ ok: false as const, error: { code: 'failed', message: String(reason) } })
+    )
+    if (!result.ok) return result.error.message
+    if (starting) {
+      // The next draft starts from what this one started with.
+      void window.spadeHost.app.updateSettings({
+        agentDefaults: { provider: settings.provider, model: settings.model ?? '', mode: settings.mode, thinking: settings.thinking }
+      })
+    }
+    if (images && images.length > 0 && typeof result.messageId === 'string') {
+      const state = conversationState(nodeId)
+      state.sentImages = new Map(state.sentImages).set(
+        result.messageId,
+        images.map((image) => ({ source: imageDataUrl(image), mimeType: image.mimeType }))
+      )
+      if (latest.current.nodeId === nodeId) setSentImages(state.sentImages)
+    }
+    return null
   }, [])
 
   const [submitAnswer] = useState(() =>
@@ -105,16 +135,6 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
     [expansion, annotations, answerHandlers, blocked, subagentIds, openSubagent, leaveAnswer]
   )
 
-  const setOverride = (value: ExpansionOverride | undefined): void => {
-    override.set(value)
-    // updateNode replaces the whole config.
-    const next: AgentConfig = { ...config, expansion: value }
-    if (value === undefined) delete next.expansion
-    void host.execute({ type: 'updateNode', nodeId: node.id, patch: { config: next } }).then((response) => {
-      if (!response.ok) override.set(null)
-    })
-  }
-
   const interrupt = async (): Promise<void> => {
     const result = await window.spadeHost.agents
       .interrupt(node.id)
@@ -122,10 +142,15 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
     if (!result.ok) notify(`Could not interrupt the agent: ${result.error.message}`)
   }
 
+  const changeDraft = (settings: DraftSettings): void => {
+    void host.execute({ type: 'updateNode', nodeId: node.id, patch: { config: { ...latest.current.config, ...settings } } })
+  }
+
   const running = runtime?.activity === 'running' || runtime?.activity === 'starting'
-  const items = timeline.state?.items ?? []
-  // Provider-native sub-agents have no mode in Paseo.
-  const modeRuntime = runtime !== null && node.resourceRef?.kind !== PASEO_PROVIDER_SUBAGENT_KIND ? runtime : null
+  const timelineItems = timeline.state?.items
+  const items = useMemo(() => withSentImages(timelineItems ?? [], sentImages), [timelineItems, sentImages])
+  // Provider-native sub-agents have no model or mode to change in Paseo.
+  const managed = runtime !== null && node.resourceRef?.kind !== PASEO_PROVIDER_SUBAGENT_KIND ? runtime : null
   const respondToPermission = useCallback(
     (requestId: string, behavior: PermissionBehavior) =>
       window.spadeHost.agents.respondToPermission(latest.current.nodeId, requestId, behavior),
@@ -136,52 +161,60 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
     <ArtifactLayer projectId={project.id} projectRoot={project.rootPath} nodeId={node.id} host={host} revision={timeline.state}>
       <ConversationContext.Provider value={services}>
         <div className="agent-body">
-          <div className="agent-toolbar">
-            <span className="agent-toolbar__identity mono" title={runtime?.cwd ?? project.rootPath}>
-              {runtimeIdentity(modeRuntime ? { ...modeRuntime, mode: null } : (runtime ?? config)) || config.provider}
-            </span>
-            {modeRuntime ? (
-              <ModeSelect
-                agentId={modeRuntime.agentId}
-                provider={modeRuntime.provider}
-                mode={modeRuntime.mode}
-                label="Mode"
-                blocked={blocked}
-                notify={notify}
+          {draft ? (
+            <DraftIntro rootPath={project.rootPath} />
+          ) : (
+            <>
+              <StateBanner
+                nodeHasAgent={node.resourceRef !== null}
+                resourceState={runtime?.resourceState ?? null}
+                hasRuntime={runtime !== null}
+                error={timeline.error}
+                onRetry={timeline.reload}
               />
-            ) : null}
-            <ExpansionControl global={global} override={override.value} onChange={setOverride} />
-          </div>
-          <StateBanner
-            nodeHasAgent={node.resourceRef !== null}
-            resourceState={runtime?.resourceState ?? null}
-            hasRuntime={runtime !== null}
-            error={timeline.error}
-            onRetry={timeline.reload}
-          />
-          <ConversationView
-            nodeId={node.id}
-            items={items}
-            hasOlder={timeline.state?.olderCursor != null}
-            loadingOlder={timeline.loadingOlder}
-            onLoadOlder={timeline.loadOlder}
-            empty={
-              <p className="agent-empty">
-                {timeline.state === null
-                  ? timeline.error
-                    ? (node.cachedPresentation?.summary ?? 'The conversation could not be loaded.')
-                    : 'Loading the conversation…'
-                  : 'No messages yet.'}
-              </p>
-            }
-          />
+              <ConversationView
+                nodeId={node.id}
+                items={items}
+                turns={timeline.state?.turns ?? NO_TURNS}
+                running={running}
+                hasOlder={timeline.state?.olderCursor != null}
+                loadingOlder={timeline.loadingOlder}
+                onLoadOlder={timeline.loadOlder}
+                empty={
+                  <p className="agent-empty">
+                    {timeline.state === null
+                      ? timeline.error
+                        ? (node.cachedPresentation?.summary ?? 'The conversation could not be loaded.')
+                        : 'Loading the conversation…'
+                      : 'No messages yet.'}
+                  </p>
+                }
+              />
+            </>
+          )}
           <Permissions requests={runtime?.pendingPermissions ?? []} respond={respondToPermission} blocked={blocked} />
           <Composer
             nodeId={node.id}
             blocked={blocked}
             running={running}
-            send={(text, contextNodeIds) => prompt(text, contextNodeIds)}
+            send={prompt}
             interrupt={interrupt}
+            autoFocus={draft && active}
+            placeholder={draft ? 'Write the agent’s first message. Sending it starts the agent.' : undefined}
+            footer={
+              draft ? (
+                <DraftAgentSettings settings={config} cwd={project.rootPath} change={changeDraft} />
+              ) : (
+                <AgentSettings
+                  provider={runtime?.provider ?? config.provider}
+                  model={runtime ? runtime.model : config.model}
+                  agent={managed}
+                  cwd={runtime?.cwd ?? project.rootPath}
+                  blocked={blocked}
+                  notify={notify}
+                />
+              )
+            }
           />
         </div>
       </ConversationContext.Provider>
@@ -189,20 +222,16 @@ function AgentConversation({ node, config, project, host }: EntityBodyProps<Agen
   )
 }
 
-// The override as last chosen here, until the node's record catches up: quick successive changes build
-// on each other instead of on a stale record.
-function useOverride(stored: ExpansionOverride | undefined): {
-  value: ExpansionOverride | undefined
-  set(value: ExpansionOverride | undefined | null): void
-} {
-  const [local, setLocal] = useState<{ value: ExpansionOverride | undefined } | null>(null)
-  useEffect(() => {
-    if (local !== null && JSON.stringify(local.value) === JSON.stringify(stored)) setLocal(null)
-  }, [local, stored])
-  return {
-    value: local === null ? stored : local.value,
-    set: (value) => setLocal(value === null ? null : { value })
-  }
+function DraftIntro({ rootPath }: { rootPath: string }): React.JSX.Element {
+  return (
+    <div className="agent-draft" data-testid="agent-draft">
+      <p className="agent-draft__title">New agent</p>
+      <p>Pick its provider, model, thinking, and mode below, then send its first message to start it.</p>
+      <p className="agent-draft__cwd">
+        Runs in <span className="mono">{rootPath}</span>
+      </p>
+    </div>
+  )
 }
 
 function StateBanner(props: {

@@ -4,7 +4,8 @@ import type {
   AgentTimelinePage,
   AgentTimelineQuery,
   PaseoConnection,
-  PermissionBehavior
+  PermissionBehavior,
+  PromptInput
 } from '../shared/agents'
 import type { ImageSource } from '../shared/builtinEntities'
 import type { CanvasCommand, CanvasCommandOutcome } from '../shared/commands'
@@ -83,7 +84,10 @@ export interface AgentService {
   listProviders(): Promise<AgentProviderInfo[]>
   runtimes(projectId: string): AgentRuntime[]
   timeline(nodeId: string, query?: AgentTimelineQuery): Promise<AgentTimelinePage>
-  prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }, actor: Actor): Promise<void>
+  // Resolves with the id the message was sent with; the conversation's user message carries it back.
+  prompt(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }>
+  // A draft agent's first message: starts its agent in Paseo with the draft's settings and points the node at it.
+  startDraft(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }>
   interrupt(nodeId: string): Promise<void>
   respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<void>
   openProviderSubagent(nodeId: string, subagentId: string, actor: Actor): Promise<{ nodeId: string }>
@@ -103,9 +107,15 @@ export interface AgentService {
   // Agent-keyed operations, usable on a collapsed child from its owner's list.
   respondToAgentPermission(agentId: string, requestId: string, behavior: PermissionBehavior): Promise<void>
   setAgentMode(agentId: string, modeId: string): Promise<void>
+  setAgentModel(agentId: string, modelId: string): Promise<void>
+  setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void>
   // Expands a Paseo child of the owner node's agent into a delegated child node; returns the existing
   // node when it is already expanded there. Collapsing back is removing that node.
   expandChildAgent(ownerNodeId: string, agentId: string, actor: Actor): Promise<{ nodeId: string }>
+  // Does what closing the agent's tab does in Paseo: archives the agent (which stops it if it runs), then
+  // removes its node. An agent Paseo no longer has, or has already archived, only loses its node. Fails, keeping
+  // the node, when Paseo cannot archive it.
+  closeAgent(nodeId: string, actor: Actor): Promise<void>
   // Re-resolves the daemon URL (setting, SPADE_PASEO_URL, paseo.pid, config.json, default), reconnects
   // when it changed or the connection is down, and reconciles.
   refreshConnection(): Promise<PaseoConnection>

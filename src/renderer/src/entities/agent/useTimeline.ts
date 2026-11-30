@@ -26,8 +26,9 @@ function trackTimelineChanges(): void {
 
 // The node's conversation: the remembered pages at once, the newest page on mount when they may be behind
 // and on every change event for the node, older pages on request. Pages live in the node's remembered state
-// (conversationState.ts), so remounting after a zoom or a collapse reads nothing it already has.
-export function useTimeline(nodeId: string, resourceState: AgentResourceState | null, limit?: number): Timeline {
+// (conversationState.ts), so remounting after a zoom or a collapse reads nothing it already has. Nothing is read
+// while `enabled` is false: a draft has no conversation yet.
+export function useTimeline(nodeId: string, resourceState: AgentResourceState | null, limit?: number, enabled = true): Timeline {
   const remembered = conversationState(nodeId)
   const [state, setState] = useState<TimelineState | null>(remembered.timeline)
   const [error, setError] = useState<string | null>(null)
@@ -69,6 +70,7 @@ export function useTimeline(nodeId: string, resourceState: AgentResourceState | 
   }, [nodeId, limit, commit])
 
   useEffect(() => {
+    if (!enabled) return
     trackTimelineChanges()
     const flags = reading.current
     flags.mounted = true
@@ -80,7 +82,7 @@ export function useTimeline(nodeId: string, resourceState: AgentResourceState | 
       flags.mounted = false
       stop()
     }
-  }, [nodeId, readNewest])
+  }, [nodeId, readNewest, enabled])
 
   // Reconnecting to Paseo may have changed the conversation while no events could arrive.
   const previousState = useRef(resourceState)

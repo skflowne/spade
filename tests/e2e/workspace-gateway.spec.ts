@@ -455,6 +455,24 @@ test('publishes applied commands with their actor and records agent changes in t
   })
 })
 
+test('places every new node, whoever asks, clear of the side drawers the window reports open', async () => {
+  await withFixture(async ({ projectDirectory, open }) => {
+    const gateway = await open()
+    const { project } = await gateway.createProject(await projectDirectory('drawers'))
+    const first = await gateway.execute(project.id, { type: 'startTree', node: note('first') }, user)
+
+    gateway.setOpenDrawers([first.nodeId!])
+    const second = await gateway.execute(project.id, { type: 'startTree', node: note('second') }, agent)
+    gateway.setOpenDrawers([])
+    const third = await gateway.execute(project.id, { type: 'startTree', node: note('third') }, user)
+
+    const positions = new Map((await gateway.getCanvas(project.id)).nodes.map((node) => [node.id, node.position]))
+    // Notes are 320 wide; an open drawer adds 6 + 360 to the right of its node; trees keep 240 apart.
+    expect(positions.get(second.nodeId!)).toEqual({ x: 320 + 6 + 360 + 240, y: 0 })
+    expect(positions.get(third.nodeId!)).toEqual({ x: 926 + 320 + 240, y: 0 })
+  })
+})
+
 test('restores projects, selection, settings and canvases in a fresh gateway over the same directory', async () => {
   await withFixture(async ({ projectDirectory, open }) => {
     const gateway = await open()
@@ -467,7 +485,9 @@ test('restores projects, selection, settings and canvases in a fresh gateway ove
     await gateway.execute(beta.id, { type: 'setViewport', viewport: { x: 10, y: 20, zoom: 0.5 } }, user)
     await gateway.selectProject(alpha.id)
     await gateway.updateSettings({ paseoUrl: 'ws://127.0.0.1:9999' })
+    await gateway.updateSettings({ conversationTextSize: 'large' })
     await expectCode(gateway.updateSettings({ paseoUrl: 42 } as never), 'invalid-argument')
+    await expectCode(gateway.updateSettings({ conversationTextSize: 'huge' } as never), 'invalid-argument')
     await expectCode(gateway.updateSettings({ unknownSetting: true } as never), 'invalid-argument')
     expect(events.map((event) => event.type)).toContain('projects-changed')
     expect(events.map((event) => event.type)).toContain('settings-changed')
@@ -477,6 +497,7 @@ test('restores projects, selection, settings and canvases in a fresh gateway ove
     expect(reopened.listProjects()).toEqual([alpha, beta])
     expect(reopened.selectedProjectId()).toBe(alpha.id)
     expect(reopened.getSettings().paseoUrl).toBe('ws://127.0.0.1:9999')
+    expect(reopened.getSettings().conversationTextSize).toBe('large')
     expect(await reopened.getCanvas(alpha.id)).toEqual(await gateway.getCanvas(alpha.id))
     expect(await reopened.getCanvas(beta.id)).toEqual(await gateway.getCanvas(beta.id))
     expect((await reopened.getCanvas(beta.id)).viewport).toEqual({ x: 10, y: 20, zoom: 0.5 })

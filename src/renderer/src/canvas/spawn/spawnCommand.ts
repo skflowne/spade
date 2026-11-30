@@ -3,7 +3,7 @@ import { AGENT_ENTITY } from '../../../../shared/builtinEntities'
 import type { CanvasCommand, NodeSeed, SpawnTarget } from '../../../../shared/commands'
 import type { Canvas, CanvasNode, ChildOrigin, Point, SourceArtifact } from '../../../../shared/domain'
 import type { EntityRegistry } from '../../../../shared/entities'
-import { firstFreeSlotBelow, reservedRect, reservedSize, TREE_SPACING } from '../../../../shared/layout'
+import { firstFreeSlotRight, reservedRect, reservedSize, TREE_SPACING } from '../../../../shared/layout'
 import { indexTree } from '../../../../shared/tree'
 
 // The three spawn targets of plan §4.6.
@@ -38,14 +38,14 @@ export function agentAnchorOf(canvas: Canvas, entityType: string, target: SpawnT
   return parent?.entityType === AGENT_ENTITY ? parent : null
 }
 
-// Beside the anchor, at the spacing between trees, moved down until it clears every node.
+// Beside the anchor, top-aligned at the spacing between trees, moved right until it clears every node.
 function besideNode(canvas: Canvas, entities: EntityRegistry, anchor: CanvasNode, seed: NodeSeed): Point {
   const definitionOf = (node: Pick<CanvasNode, 'entityType'>) => (entities.has(node.entityType) ? entities.resolve(node.entityType) : null)
   const anchorRect = reservedRect(anchor, definitionOf(anchor))
   const obstacles = canvas.nodes
     .filter((node) => !node.archived)
     .map((node) => ({ rect: reservedRect(node, definitionOf(node)), clearance: TREE_SPACING }))
-  return firstFreeSlotBelow(
+  return firstFreeSlotRight(
     { x: anchorRect.x + anchorRect.width + TREE_SPACING, y: anchorRect.y },
     reservedSize({ size: seed.size }, definitionOf(seed)),
     obstacles

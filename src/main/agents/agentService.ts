@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import type {
   AgentLocation,
@@ -17,12 +18,15 @@ import type {
   AgentRuntime,
   AgentTimelinePage,
   AgentTimelineQuery,
+  AgentTurn,
   ChildAgentInfo,
   PaseoConnection,
   PermissionBehavior,
+  PromptImage,
+  PromptInput,
   ProviderSubagentInfo
 } from '../../shared/agents'
-import { AGENT_ENTITY, PASEO_AGENT_KIND, agentEntity, type AgentConfig } from '../../shared/builtinEntities'
+import { AGENT_ENTITY, PASEO_AGENT_KIND, agentEntity, isDraftAgent, type AgentConfig } from '../../shared/builtinEntities'
 import { CanvasCommandError } from '../../shared/commands'
 import type { Actor, Canvas, CanvasNode, Project } from '../../shared/domain'
 import type { EntityRegistry } from '../../shared/entities'
@@ -87,6 +91,7 @@ const READ_CONCURRENCY = 8
 const SUBAGENT_TITLE_LIMIT = 80
 // Bounds every walk up Paseo's parent chain, which the daemon does not promise to be acyclic.
 const OWNERSHIP_DEPTH_LIMIT = 64
+const TURN_RECORD_LIMIT = 500
 
 type IndexedNode = { projectId: string; node: CanvasNode; target: AgentNodeTarget }
 
@@ -138,6 +143,8 @@ class PaseoAgentService implements SpadeAgentService {
   private readonly subagentLists = new Map<string, ProviderSubagentInfo[]>()
   private readonly subagentObservable = new Map<string, boolean>()
   private readonly paseoTitles = new Map<string, Set<string>>()
+  // Completed turns by agent, then by turn id, oldest first.
+  private readonly turnRecords = new Map<string, Map<string, AgentTurn>>()
   // When each agent's snapshot was last applied, so a listing never undoes what arrived after it started.
   private readonly appliedAt = new Map<string, number>()
   private applied = 0
@@ -154,6 +161,8 @@ class PaseoAgentService implements SpadeAgentService {
   private settingRefresh: Promise<void> | null = null
   private unsubscribers: Array<() => void> = []
   private running = false
+  // Draft nodes whose agent is being started.
+  private readonly starting = new Set<string>()
 
   constructor(options: AgentServiceOptions) {
     this.gateway = options.gateway
@@ -249,14 +258,16 @@ class PaseoAgentService implements SpadeAgentService {
 
   // Spawning
 
-  // An agent the user creates from the UI: SPADE's instructions and the saved default mode apply.
+  // An agent created on a canvas: SPADE's instructions and the saved default mode apply. Without a prompt, the user
+  // gets a draft, whose first message starts the agent (startDraft).
   private async spawn(input: EntityCreateInput): Promise<EntityCreateResult> {
     const config = agentEntity.parseConfig(input.config)
-    if (config.prompt === null) throw new Error('An agent needs an initial prompt.')
+    if (config.prompt === null) {
+      if (input.actor.kind === 'user') return { resourceRef: null, config }
+      throw new Error('An agent needs an initial prompt.')
+    }
     const project = input.project
-    const defaults = this.gateway.getSettings().agentDefaults
-    // Mode ids are provider-specific, so the saved default applies only to its own provider.
-    const mode = config.mode ?? (defaults && defaults.provider === config.provider ? defaults.mode : null)
+    const mode = this.modeFor(config)
     const instructions = this.agentInstructions?.({ nodeId: input.nodeId, project }) ?? null
     const prompt = instructions ? `${config.prompt}\n\n${instructions}` : config.prompt
 
@@ -267,6 +278,7 @@ class PaseoAgentService implements SpadeAgentService {
         prompt,
         ...(config.model ? { model: config.model } : {}),
         ...(mode ? { mode } : {}),
+        ...(config.thinking ? { thinking: config.thinking } : {}),
         ...(input.title ? { title: input.title } : {}),
         ...(input.actor.kind === 'agent' ? { parentAgentId: input.actor.agentId } : {})
       })
@@ -282,14 +294,89 @@ class PaseoAgentService implements SpadeAgentService {
       provider: snapshot.provider,
       model: snapshot.model ?? config.model,
       mode: snapshot.mode ?? mode,
-      prompt: config.prompt,
-      ...(config.expansion === undefined ? {} : { expansion: config.expansion })
+      thinking: snapshot.thinkingOptionId ?? config.thinking,
+      prompt: config.prompt
     }
     return {
       resourceRef: agentResourceRef(snapshot.id),
-      title: input.title ?? paseoTitle(snapshot.title) ?? promptTitle(config.prompt) ?? undefined,
+      title: input.title ?? paseoTitle(snapshot.title, config.prompt) ?? promptTitle(config.prompt) ?? undefined,
       config: normalized,
       ...(workspaceId === undefined ? {} : { workspaceId })
+    }
+  }
+
+  // Mode ids are provider-specific, so the saved default applies only to its own provider.
+  private modeFor(config: AgentConfig): string | null {
+    const defaults = this.gateway.getSettings().agentDefaults
+    return config.mode ?? (defaults && defaults.provider === config.provider ? defaults.mode : null)
+  }
+
+  async startDraft(nodeId: string, input: PromptInput, actor: Actor): Promise<{ messageId: string }> {
+    const match = typeof nodeId === 'string' ? await this.gateway.findNode(nodeId) : null
+    if (!match) throw new AgentServiceError('unknown-node', `Unknown node: ${String(nodeId)}`)
+    const config = isDraftAgent(match.node) ? agentConfigOf(match.node) : null
+    if (config === null) throw new AgentServiceError('not-a-draft', `Node ${nodeId} is not a draft agent.`)
+    if (this.starting.has(nodeId)) throw new AgentServiceError('not-a-draft', 'The agent is already starting.')
+    const project = this.gateway.getProject(match.projectId)
+    if (!project) throw new AgentServiceError('unknown-node', `Unknown node: ${nodeId}`)
+    this.starting.add(nodeId)
+    try {
+      const { message, images } = await this.composePrompt(match.projectId, nodeId, input)
+      const mode = this.modeFor(config)
+      const instructions = this.agentInstructions?.({ nodeId, project }) ?? null
+      const messageId = randomUUID()
+      const snapshot = await callPaseo('start the agent', () =>
+        this.paseo.spawnAgent({
+          cwd: project.rootPath,
+          provider: config.provider,
+          prompt: instructions ? `${message}\n\n${instructions}` : message,
+          ...(config.model ? { model: config.model } : {}),
+          ...(mode ? { mode } : {}),
+          ...(config.thinking ? { thinking: config.thinking } : {}),
+          images,
+          messageId
+        })
+      )
+      this.applySnapshot(snapshot)
+      const workspaceId =
+        match.node.workspaceId === null
+          ? await this.ensureRootWorkspace(project, snapshot.workspaceId).catch((error: unknown) => {
+              console.error('SPADE could not record the project workspace', error)
+              return undefined
+            })
+          : undefined
+      // A title the user gave the draft stays; the default one gives way to Paseo's, or the first message's.
+      const title = match.node.title === agentEntity.displayName ? (paseoTitle(snapshot.title, input.text) ?? promptTitle(input.text)) : null
+      const started: AgentConfig = {
+        provider: snapshot.provider,
+        model: snapshot.model ?? config.model,
+        mode: snapshot.mode ?? mode,
+        thinking: snapshot.thinkingOptionId ?? config.thinking,
+        prompt: input.text
+      }
+      try {
+        await this.gateway.execute(
+          match.projectId,
+          {
+            type: 'attachResource',
+            nodeId,
+            resourceRef: agentResourceRef(snapshot.id),
+            config: started,
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+            ...(title === null ? {} : { title })
+          },
+          actor
+        )
+      } catch (error) {
+        // Never leave the agent running without a node.
+        await this.discardSpawn({ resourceRef: agentResourceRef(snapshot.id) }).catch((discardError: unknown) =>
+          console.error(`SPADE could not archive agent ${snapshot.id} after its draft failed to start`, discardError)
+        )
+        throw error
+      }
+      return { messageId }
+    } finally {
+      this.starting.delete(nodeId)
     }
   }
 
@@ -363,20 +450,49 @@ class PaseoAgentService implements SpadeAgentService {
 
   async timeline(nodeId: string, query: AgentTimelineQuery = {}): Promise<AgentTimelinePage> {
     const { target } = await this.requireAgentNode(nodeId)
-    const page =
-      target.kind === 'agent'
-        ? await callPaseo('read the conversation', () => this.paseo.agentTimeline(target.agentId, query))
-        : await callPaseo('read the sub-agent conversation', () =>
-            this.paseo.providerSubagentTimeline(target.parentAgentId, target.subagentId, query)
-          )
-    return { nodeId, ...page }
+    if (target.kind !== 'agent') {
+      const page = await callPaseo('read the sub-agent conversation', () =>
+        this.paseo.providerSubagentTimeline(target.parentAgentId, target.subagentId, query)
+      )
+      return { nodeId, ...page, turns: [] }
+    }
+    const page = await callPaseo('read the conversation', () => this.paseo.agentTimeline(target.agentId, query))
+    const recorded = this.turnRecords.get(target.agentId)
+    const turnIds = new Set(page.items.flatMap((item) => (item.turnId ? [item.turnId] : [])))
+    const turns = [...turnIds].flatMap((turnId) => {
+      const turn = recorded?.get(turnId)
+      return turn ? [turn] : []
+    })
+    return { nodeId, ...page, turns }
+  }
+
+  // Kept for the process's lifetime: Paseo keeps no per-turn usage to read again.
+  private recordTurn(agentId: string, turn: AgentTurn): void {
+    let turns = this.turnRecords.get(agentId)
+    if (!turns) this.turnRecords.set(agentId, (turns = new Map()))
+    turns.delete(turn.turnId)
+    turns.set(turn.turnId, turn)
+    if (turns.size > TURN_RECORD_LIMIT) turns.delete(turns.keys().next().value!)
   }
 
   // The user's composer. Agents message each other with Paseo's own tools.
-  async prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }): Promise<void> {
+  async prompt(nodeId: string, input: PromptInput): Promise<{ messageId: string }> {
     const { projectId, agentId } = await this.requireManagedAgent(nodeId, 'prompted')
-    if (typeof input.text !== 'string' || input.text.trim().length === 0) {
-      throw new AgentServiceError('invalid-argument', 'A prompt needs text.')
+    const { message, images } = await this.composePrompt(projectId, nodeId, input)
+    const messageId = await callPaseo('send the prompt', () => this.paseo.sendPrompt(agentId, message, images))
+    this.request((pending) => pending.fetch.add(agentId))
+    return { messageId }
+  }
+
+  // The message as the agent receives it: the user's text, then the context of the nodes they shared.
+  private async composePrompt(
+    projectId: string,
+    nodeId: string,
+    input: PromptInput
+  ): Promise<{ message: string; images: readonly PromptImage[] }> {
+    const images = input.images ?? []
+    if (typeof input.text !== 'string' || (input.text.trim().length === 0 && images.length === 0)) {
+      throw new AgentServiceError('invalid-argument', 'A prompt needs text or an image.')
     }
     let message = input.text
     const contextNodeIds = input.contextNodeIds ?? []
@@ -389,8 +505,7 @@ class PaseoAgentService implements SpadeAgentService {
       const block = formatAgentContext(buildAgentContext(canvas, this.entities, nodeId, contextNodeIds))
       if (block) message = `${message}\n\n${block}`
     }
-    await callPaseo('send the prompt', () => this.paseo.sendPrompt(agentId, message))
-    this.request((pending) => pending.fetch.add(agentId))
+    return { message, images }
   }
 
   async interrupt(nodeId: string): Promise<void> {
@@ -424,7 +539,7 @@ class PaseoAgentService implements SpadeAgentService {
         origin: 'delegated',
         node: {
           entityType: AGENT_ENTITY,
-          config: { provider, model: null, mode: null, prompt: null },
+          config: { provider, model: null, mode: null, thinking: null, prompt: null },
           ...(title ? { title: clipText(title, SUBAGENT_TITLE_LIMIT) } : {}),
           resourceRef: providerSubagentResourceRef(parentAgentId, subagentId),
           ifResourceAbsent: true
@@ -450,6 +565,22 @@ class PaseoAgentService implements SpadeAgentService {
     this.request((pending) => pending.fetch.add(agentId))
   }
 
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    if (!nonEmpty(modelId)) throw new AgentServiceError('invalid-argument', 'A model is a non-empty provider model id.')
+    this.requireFollowedAgent(agentId)
+    await callPaseo('change the model', () => this.paseo.setAgentModel(agentId, modelId))
+    this.request((pending) => pending.fetch.add(agentId))
+  }
+
+  async setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void> {
+    if (!nonEmpty(thinkingOptionId)) {
+      throw new AgentServiceError('invalid-argument', 'A thinking option is a non-empty provider thinking option id.')
+    }
+    this.requireFollowedAgent(agentId)
+    await callPaseo('change the thinking option', () => this.paseo.setAgentThinkingOption(agentId, thinkingOptionId))
+    this.request((pending) => pending.fetch.add(agentId))
+  }
+
   async expandChildAgent(ownerNodeId: string, agentId: string, actor: Actor): Promise<{ nodeId: string }> {
     const { projectId, node, target } = await this.requireAgentNode(ownerNodeId)
     if (target.kind !== 'agent') {
@@ -472,7 +603,7 @@ class PaseoAgentService implements SpadeAgentService {
         origin: 'delegated',
         node: {
           entityType: AGENT_ENTITY,
-          config: { provider: child.provider, model: child.model, mode: child.mode, prompt: null },
+          config: { provider: child.provider, model: child.model, mode: child.mode, thinking: null, prompt: null },
           ...(title ? { title } : {}),
           resourceRef: agentResourceRef(child.id),
           ifResourceAbsent: true
@@ -482,6 +613,25 @@ class PaseoAgentService implements SpadeAgentService {
     )
     if (!outcome.nodeId) throw new AgentServiceError('paseo-failed', 'The child agent node was not created.')
     return { nodeId: outcome.nodeId }
+  }
+
+  async closeAgent(nodeId: string, actor: Actor): Promise<void> {
+    const { projectId, target } = await this.requireAgentNode(nodeId)
+    if (target.kind !== 'agent') {
+      throw new AgentServiceError('unsupported-agent-action', 'A provider sub-agent cannot be closed; collapse it into its owner.')
+    }
+    const { agentId } = target
+    const snapshot = this.snapshots.get(agentId)
+    if (this.states.get(agentId) !== 'missing' && !snapshot?.archivedAt) {
+      const archivedAt = await callPaseo('archive the agent', () => this.paseo.archiveAgent(agentId))
+      // An owner shown on a canvas stops listing it now rather than at Paseo's next update.
+      if (snapshot) this.applySnapshot({ ...snapshot, archivedAt })
+    }
+    try {
+      await this.gateway.execute(projectId, { type: 'removeNode', nodeId }, actor)
+    } catch (error) {
+      if (!(error instanceof CanvasCommandError && error.code === 'unknown-node')) throw error
+    }
   }
 
   async locateAgent(agentId: string): Promise<AgentLocation | null> {
@@ -645,6 +795,22 @@ class PaseoAgentService implements SpadeAgentService {
           this.syncTimelineWatch()
         }
         return
+      case 'turn-completed': {
+        if (!this.follows(event.agentId)) return
+        if (event.turnId !== null) {
+          this.recordTurn(event.agentId, { turnId: event.turnId, usage: event.usage, durationMs: event.durationMs })
+          // The node's conversation shows the turn's record with its items.
+          for (const entry of this.nodesByAgent.get(event.agentId) ?? []) {
+            if (entry.target.kind === 'agent') this.scheduleTimeline(entry.node.id)
+          }
+        }
+        const snapshot = this.snapshots.get(event.agentId)
+        if (!snapshot || !event.usage) return
+        // As Paseo merges it into `lastUsage`.
+        this.snapshots.set(event.agentId, { ...snapshot, usage: { ...snapshot.usage, ...event.usage } })
+        this.updateAgentRuntimes(event.agentId)
+        return
+      }
       case 'timeline':
         for (const entry of this.nodesByAgent.get(event.agentId) ?? []) {
           if (entry.target.kind === 'agent') this.scheduleTimeline(entry.node.id)
@@ -1024,7 +1190,7 @@ class PaseoAgentService implements SpadeAgentService {
         patch.cachedPresentation = { ...(revision === undefined ? {} : { revision }), summary }
       }
       if (entry.target.kind === 'agent') {
-        const title = paseoTitle(runtime.title)
+        const title = paseoTitle(runtime.title, agentConfigOf(node)?.prompt ?? null)
         if (title && title !== node.title && hasAutomaticTitle(node, this.paseoTitles.get(entry.target.agentId))) {
           patch.title = title
         }

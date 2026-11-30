@@ -1,5 +1,6 @@
 import {
   CANVAS_ACTIVITY_LIMIT,
+  CONVERSATION_TEXT_SIZES,
   DOMAIN_RECORD_VERSION,
   type Actor,
   type AgentDefaults,
@@ -326,10 +327,11 @@ export function parseCanvas(value: unknown, path = 'canvas'): Canvas {
 }
 
 function parseAgentDefaults(value: unknown, path: string): AgentDefaults {
-  const defaults = shape(value, path, ['provider', 'model', 'mode'])
+  const defaults = shape(value, path, ['provider', 'model', 'mode'], ['thinking'])
   nonEmptyString(defaults.provider, `${path}.provider`)
   string(defaults.model, `${path}.model`)
   nullableString(defaults.mode, `${path}.mode`)
+  if (defaults.thinking !== undefined) nullableString(defaults.thinking, `${path}.thinking`)
   return value as AgentDefaults
 }
 
@@ -341,9 +343,10 @@ function parseConversationExpansion(value: unknown, path: string): ConversationE
 }
 
 export function parseAppSettings(value: unknown, path = 'settings'): AppSettings {
-  const settings = shape(value, path, ['agentDefaults', 'conversationExpansion', 'paseoUrl'])
+  const settings = shape(value, path, ['agentDefaults', 'conversationExpansion', 'conversationTextSize', 'paseoUrl'])
   if (settings.agentDefaults !== null) parseAgentDefaults(settings.agentDefaults, `${path}.agentDefaults`)
   parseConversationExpansion(settings.conversationExpansion, `${path}.conversationExpansion`)
+  oneOf(settings.conversationTextSize, CONVERSATION_TEXT_SIZES, `${path}.conversationTextSize`)
   if (settings.paseoUrl !== null) nonEmptyString(settings.paseoUrl, `${path}.paseoUrl`)
   return value as AppSettings
 }

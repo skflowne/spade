@@ -8,10 +8,14 @@ import {
   ArrowRightIcon,
   ArrowSquareOutIcon,
   ArrowUpIcon,
+  ArrowsOutLineVerticalIcon,
   CaretDownIcon,
   CaretRightIcon,
+  CornersInIcon,
+  CornersOutIcon,
   CpuIcon,
   DotsThreeIcon,
+  FrameCornersIcon,
   GearIcon,
   GlobeIcon,
   ImageIcon,
@@ -21,12 +25,13 @@ import {
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   MapTrifoldIcon,
-  MinusSquareIcon,
   NoteIcon,
+  PaperclipIcon,
   PlusIcon,
   QuestionIcon,
   RobotIcon,
   ShareNetworkIcon,
+  StopIcon,
   WarningIcon,
   XIcon,
   type Icon
@@ -50,13 +55,17 @@ export const icons = {
   child: ArrowDownIcon,
   referenceOut: ArrowRightIcon,
   referenceIn: ArrowLeftIcon,
-  pathSeparator: CaretRightIcon,
   search: MagnifyingGlassIcon,
 
   // Disclosure: a node, a conversation section
   expanded: CaretDownIcon,
   collapsed: CaretRightIcon,
-  collapseBranch: MinusSquareIcon,
+
+  // A node's view: readable focus, fit, full height, and restoring the size from before focus
+  focus: CornersOutIcon,
+  fit: FrameCornersIcon,
+  fullHeight: ArrowsOutLineVerticalIcon,
+  restoreSize: CornersInIcon,
 
   // Actions
   add: PlusIcon,
@@ -65,6 +74,12 @@ export const icons = {
   remove: XIcon,
   stop: XIcon,
   reload: ArrowClockwiseIcon,
+  // The conversation: back to its newest message
+  latest: ArrowDownIcon,
+  // The message box: attach context, send, and interrupt the running agent
+  attach: PaperclipIcon,
+  send: ArrowUpIcon,
+  interrupt: StopIcon,
   openExternal: ArrowSquareOutIcon,
   zoomIn: MagnifyingGlassPlusIcon,
   zoomOut: MagnifyingGlassMinusIcon,

@@ -8,7 +8,8 @@ import { SPADE_HOST_EVENTS, type PathKind } from '../../src/shared/ipc'
 // UI specs use for the native folder picker. No production code knows about it.
 
 type Reply = { ok: true; [key: string]: unknown } | { ok: false; error: { code: string; message: string } }
-type ScriptedPage = Omit<AgentTimelinePage, 'nodeId'>
+// `turns` defaults to none.
+type ScriptedPage = Omit<AgentTimelinePage, 'nodeId' | 'turns'> & Partial<Pick<AgentTimelinePage, 'turns'>>
 
 export type AgentCall = { method: string; args: unknown[] }
 export type ShellCall = { method: 'showItemInFolder' | 'openPath' | 'openExternal'; target: string }
@@ -61,16 +62,20 @@ export async function installAgentScript(app: ElectronApplication): Promise<void
       handle('agents.getTimeline', (nodeId, query) => {
         const before = (query as { before?: string } | undefined)?.before
         const page = before ? script.older[nodeId as string]?.[before] : (script.newest[nodeId as string] ?? script.newest['*'])
-        return page ? { ok: true, page: { nodeId, ...page } } : unreachable
+        return page ? { ok: true, page: { nodeId, turns: [], ...page } } : unreachable
       })
       for (const method of [
         'agents.prompt',
+        'agents.start',
         'agents.interrupt',
         'agents.respondToPermission',
         'agents.openProviderSubagent',
         'agents.respondToAgentPermission',
         'agents.setMode',
+        'agents.setModel',
+        'agents.setThinking',
         'agents.expandChild',
+        'agents.close',
         'agents.refreshConnection'
       ]) {
         handle(method, () => script.replies[method] ?? { ok: true })
@@ -209,6 +214,7 @@ export function runtimeFor(projectId: string, nodeId: string, overrides: Partial
     provider: 'claude',
     model: 'opus',
     mode: 'default',
+    thinkingOptionId: null,
     title: null,
     status: 'idle',
     activity: 'idle',
@@ -217,6 +223,7 @@ export function runtimeFor(projectId: string, nodeId: string, overrides: Partial
     providerSubagents: [],
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides
   }
@@ -245,13 +252,19 @@ export function childFor(agentId: string, overrides: Partial<ChildAgentInfo> = {
 const at = '2026-01-01T00:00:00.000Z'
 
 export const items = {
-  user: (id: string, text: string, sender: { agentId: string; title: string | null } | null = null): ConversationItem => ({
+  user: (
+    id: string,
+    text: string,
+    sender: { agentId: string; title: string | null } | null = null,
+    messageId: string | null = null
+  ): ConversationItem => ({
     id,
     timestamp: at,
     kind: 'user-message',
     text,
     images: [],
-    sender
+    sender,
+    messageId
   }),
   assistant: (id: string, text: string): ConversationItem => ({ id, timestamp: at, kind: 'assistant-message', text, images: [] }),
   thinking: (id: string, text: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text }),
@@ -270,6 +283,8 @@ export const items = {
     diff: null,
     path: null,
     images: [],
+    size: null,
+    facts: {},
     ...fields
   }),
   todo: (id: string, entries: Array<{ text: string; done: boolean }>): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: entries }),

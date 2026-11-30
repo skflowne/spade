@@ -244,6 +244,7 @@ test.describe('activity presentation', () => {
       provider: 'claude',
       model: null,
       mode: null,
+      thinkingOptionId: null,
       title,
       status: 'idle',
       activity: 'idle',
@@ -252,6 +253,7 @@ test.describe('activity presentation', () => {
       providerSubagents: [],
       children,
       lastError: null,
+      usage: null,
       updatedAt: '2026-11-21T10:00:00.000Z'
     })
     const agents = agentDirectory(
@@ -384,9 +386,11 @@ test.describe('keyboard shortcuts', () => {
     ...overrides
   })
 
-  test('maps search, history, and related-node chords', () => {
+  test('maps search, select-all, history, and related-node chords', () => {
     expect(canvasShortcut(chord({ key: 'k', ctrlKey: true }))).toEqual({ kind: 'search' })
     expect(canvasShortcut(chord({ key: 'F', ctrlKey: true }))).toEqual({ kind: 'search' })
+    expect(canvasShortcut(chord({ key: 'a', ctrlKey: true }))).toEqual({ kind: 'select-all' })
+    expect(canvasShortcut(chord({ key: 'A', metaKey: true }))).toEqual({ kind: 'select-all' })
     expect(canvasShortcut(chord({ code: 'ArrowLeft', altKey: true }))).toEqual({ kind: 'history', step: -1 })
     expect(canvasShortcut(chord({ code: 'ArrowRight', altKey: true }))).toEqual({ kind: 'history', step: 1 })
     expect(canvasShortcut(chord({ code: 'ArrowUp', altKey: true }))).toEqual({ kind: 'related', direction: 'parent' })
@@ -398,12 +402,24 @@ test.describe('keyboard shortcuts', () => {
     expect(canvasShortcut(chord({ code: 'BracketRight', altKey: true }))).toEqual({ kind: 'related', direction: 'next-sibling' })
   })
 
+  test('maps the node view chords by physical digit key, whatever the layout prints', () => {
+    // An AZERTY digit row prints symbols without Shift.
+    expect(canvasShortcut(chord({ code: 'Digit1', key: '&', altKey: true }))).toEqual({ kind: 'node-view', action: 'focus' })
+    expect(canvasShortcut(chord({ code: 'Digit2', altKey: true }))).toEqual({ kind: 'node-view', action: 'fit' })
+    expect(canvasShortcut(chord({ code: 'Digit3', altKey: true }))).toEqual({ kind: 'node-view', action: 'full-height' })
+    expect(canvasShortcut(chord({ code: 'Digit0', altKey: true }))).toEqual({ kind: 'node-view', action: 'restore' })
+    expect(canvasShortcut(chord({ code: 'Digit1' }))).toBeNull()
+    expect(canvasShortcut(chord({ code: 'Digit4', altKey: true }))).toBeNull()
+  })
+
   test('leaves plain, shifted, and other modified keys to text editing', () => {
     expect(canvasShortcut(chord({ code: 'ArrowLeft' }))).toBeNull()
     expect(canvasShortcut(chord({ code: 'ArrowLeft', altKey: true, shiftKey: true }))).toBeNull()
     expect(canvasShortcut(chord({ code: 'ArrowUp', altKey: true, ctrlKey: true }))).toBeNull()
     expect(canvasShortcut(chord({ key: 'k', ctrlKey: true, shiftKey: true }))).toBeNull()
     expect(canvasShortcut(chord({ key: 'k' }))).toBeNull()
+    expect(canvasShortcut(chord({ key: 'a', ctrlKey: true, shiftKey: true }))).toBeNull()
+    expect(canvasShortcut(chord({ key: 'a' }))).toBeNull()
   })
 })
 

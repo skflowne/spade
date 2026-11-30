@@ -194,6 +194,7 @@ test('settings missing from a stored index are filled with their defaults', asyn
     expect(loaded.settings).toEqual({
       agentDefaults: null,
       conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: true },
+      conversationTextSize: 'medium',
       paseoUrl: 'ws://remote:6767'
     })
   })
@@ -379,6 +380,7 @@ test('malformed records are refused before anything is written', async () => {
       { ...index([project('alpha')]), selectedProjectId: 'missing-project' },
       index([project('alpha'), project('alpha')]),
       { ...index([]), settings: { ...DEFAULT_APP_SETTINGS, paseoUrl: 42 } },
+      { ...index([]), settings: { ...DEFAULT_APP_SETTINGS, conversationTextSize: 'huge' } },
       { ...index([]), extra: true }
     ]
     for (const malformed of malformedIndexes) {
@@ -493,6 +495,41 @@ test('format 2 files load as the current format: canvases drop the dismissed-res
     const persisted = JSON.parse(await readFile(join(directory, 'canvases', 'alpha.json'), 'utf8'))
     expect(persisted).toEqual(expectedCanvas)
     expect(persisted).not.toHaveProperty('dismissedResources')
+  })
+})
+
+test('format 3 files load as the current format: agent nodes drop the per-conversation expansion override', async () => {
+  await withTemporaryDirectory(async (directory) => {
+    const current = populatedCanvas('alpha')
+    const agentConfig = { provider: 'claude', model: 'opus', mode: 'default', prompt: 'Plan' }
+    const agent = node('alpha', 'agent', { entityType: 'agent', title: 'Planner', config: agentConfig })
+    const plain = node('alpha', 'plain-agent', { entityType: 'agent', title: 'Worker', config: { ...agentConfig, prompt: null } })
+    const expected: Canvas = { ...current, nodes: [...current.nodes, agent, plain] }
+    const restamp = <Value extends object>(records: Value[]) => records.map((record) => ({ ...record, version: 3 }))
+    const formatThreeCanvas = {
+      ...current,
+      version: 3,
+      nodes: restamp([...current.nodes, { ...agent, config: { ...agentConfig, expansion: { read: true, html: false } } }, plain]),
+      edges: restamp(current.edges),
+      workspaces: restamp(current.workspaces)
+    }
+    const currentIndex = index([project('alpha')], 'alpha')
+    const formatThreeIndex = { ...currentIndex, version: 3, projects: restamp(currentIndex.projects) }
+    await mkdir(join(directory, 'canvases'), { recursive: true })
+    await writeFile(join(directory, 'canvases', 'alpha.json'), JSON.stringify(formatThreeCanvas))
+    await writeFile(join(directory, 'index.json'), JSON.stringify(formatThreeIndex))
+
+    const store = new AppDataStore({ directory, now: () => fixedNow })
+    expect(await store.loadCanvas('alpha')).toEqual(expected)
+    expect(await store.loadIndex()).toEqual(currentIndex)
+
+    expect(await listFiles(directory)).toEqual([
+      `backups/canvas-alpha.v3.${fixedStamp}.json`,
+      `backups/index.v3.${fixedStamp}.json`,
+      'canvases/alpha.json',
+      'index.json'
+    ])
+    expect(JSON.parse(await readFile(join(directory, 'canvases', 'alpha.json'), 'utf8'))).toEqual(expected)
   })
 })
 

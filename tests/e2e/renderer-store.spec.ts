@@ -148,7 +148,11 @@ test.describe('agent runtimes', () => {
     const listeners: { state?: (app: AppState) => void; canvas?: (canvas: Canvas) => void; runtime?: (runtime: AgentRuntime) => void } = {}
     const host = {
       app: { onState: (listener: (app: AppState) => void) => ((listeners.state = listener), () => {}), getState: () => new Promise(() => {}) },
-      canvas: { onChanged: (listener: (canvas: Canvas) => void) => ((listeners.canvas = listener), () => {}), get: () => new Promise(() => {}) },
+      canvas: {
+        onChanged: (listener: (canvas: Canvas) => void) => ((listeners.canvas = listener), () => {}),
+        get: () => new Promise(() => {}),
+        setOpenDrawers: async () => ({ ok: true })
+      },
       agents: { onRuntime: (listener: (runtime: AgentRuntime) => void) => ((listeners.runtime = listener), () => {}), getRuntimes: async () => [] }
     }
     return { host: host as unknown as SpadeHostBridge, listeners }
@@ -164,6 +168,7 @@ test.describe('agent runtimes', () => {
       provider: 'claude',
       model: null,
       mode: null,
+      thinkingOptionId: null,
       title: null,
       status: 'idle',
       activity: 'idle',
@@ -172,6 +177,7 @@ test.describe('agent runtimes', () => {
       providerSubagents: [],
       children: [],
       lastError: null,
+      usage: null,
       updatedAt: '2026-11-21T00:00:00.000Z'
     }
   }
@@ -184,7 +190,7 @@ test.describe('agent runtimes', () => {
     listeners.state!({
       projects: [project('project'), project('other')],
       selectedProjectId: null,
-      settings: { agentDefaults: null, conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: false }, paseoUrl: null },
+      settings: { agentDefaults: null, conversationExpansion: { toolCall: true, diff: true, html: true, thinking: true, read: false }, conversationTextSize: 'medium', paseoUrl: null },
       paseo: { state: 'connected', url: 'ws://x/ws', error: null },
       appVersion: '0.0.0',
       problems: []
@@ -196,5 +202,43 @@ test.describe('agent runtimes', () => {
     listeners.canvas!(pushed(canvasOf({ nodes: [node('a')], edges: [] })))
 
     expect([...store.getSnapshot().runtimes.keys()].sort()).toEqual(['a', 'elsewhere'])
+  })
+})
+
+test.describe('side drawers', () => {
+  test('the main process hears every open drawer, starting from none, so placement keeps clear of them', async () => {
+    const reports: string[][] = []
+    const host = {
+      app: { onState: () => () => {}, getState: () => new Promise(() => {}) },
+      canvas: {
+        onChanged: () => () => {},
+        setOpenDrawers: async (nodeIds: string[]) => (reports.push(nodeIds), { ok: true })
+      },
+      agents: { onRuntime: () => () => {} }
+    }
+    const store = new SpadeStore(host as unknown as SpadeHostBridge)
+    store.start()
+    store.setDrawerOpen('a', true)
+    store.setDrawerOpen('b', true)
+    store.setDrawerOpen('b', true)
+    store.setDrawerOpen('a', false)
+
+    expect(reports).toEqual([[], ['a'], ['a', 'b'], ['b']])
+    expect([...store.getSnapshot().session.openDrawers]).toEqual(['b'])
+  })
+})
+
+test.describe('readable focus', () => {
+  test('remembers the rect a node had before its first focus until it is restored, then forgets it', () => {
+    const store = new SpadeStore({} as SpadeHostBridge)
+    const before = { x: 10, y: 20, width: 640, height: 720 }
+    store.rememberPreFocusRect('a', before)
+    // Focusing again, at the focused size, keeps the rect from before the first focus.
+    store.rememberPreFocusRect('a', { x: 10, y: 20, width: 1400, height: 900 })
+    expect(store.getSnapshot().session.preFocusRects.get('a')).toEqual(before)
+
+    expect(store.takePreFocusRect('a')).toEqual(before)
+    expect(store.getSnapshot().session.preFocusRects.has('a')).toBe(false)
+    expect(store.takePreFocusRect('a')).toBeUndefined()
   })
 })

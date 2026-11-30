@@ -2,11 +2,12 @@ import { expect, test } from '@playwright/test'
 import type { ConversationItem } from '../../src/shared/agents'
 import type { Artifact } from '../../src/shared/artifacts'
 import { agentEntity } from '../../src/shared/builtinEntities'
-import type { ConversationExpansionPreferences } from '../../src/shared/domain'
 import type { PathInfo } from '../../src/shared/ipc'
 import { decodeImageDataUrl, presentArtifact } from '../../src/renderer/src/entities/agent/artifactActions'
-import { effectiveExpansion, paneKindOf, withOverride } from '../../src/renderer/src/entities/agent/expansion'
+import { paneKindOf } from '../../src/renderer/src/entities/agent/expansion'
 import { splitMessage } from '../../src/renderer/src/entities/agent/messageSegments'
+import { conversationRows } from '../../src/renderer/src/entities/agent/conversationRows'
+import { formatBytes, toolCallFacts, turnFacts } from '../../src/renderer/src/entities/agent/costFacts'
 import { NEGATIVE_RECHECK_MS, PathChecks, type PathCheck } from '../../src/renderer/src/entities/agent/pathChecks'
 import { agentStatusOf, lastAssistantExcerpt } from '../../src/renderer/src/entities/agent/status'
 import { AnnotationStore } from '../../src/renderer/src/entities/agent/annotations'
@@ -17,15 +18,15 @@ import {
   remainingDraft
 } from '../../src/renderer/src/entities/agent/conversationState'
 import { createAnswerSubmitter, formatSubmission } from '../../src/renderer/src/entities/agent/submission'
+import { TOO_MANY_IMAGES, admitImages, imageDataUrl, withSentImages } from '../../src/renderer/src/entities/agent/promptImages'
+import { PROMPT_IMAGE_BYTE_LIMIT, PROMPT_IMAGE_COUNT_LIMIT } from '../../src/shared/agents'
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
-import type { AgentRuntime, ChildAgentInfo } from '../../src/shared/agents'
-import {
-  childAttention,
-  collapsedDescendants,
-  modeLabel,
-  runTransitions
-} from '../../src/renderer/src/entities/agent/children'
+import type { AgentProviderInfo, AgentRuntime, AgentTurn, ChildAgentInfo } from '../../src/shared/agents'
+import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
+import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
+import { autoCompactThreshold, contextUsage, ringTone, usageDetails } from '../../src/renderer/src/entities/agent/contextUsage'
+import { formatCost, formatCostExact, formatDuration, formatShare, formatTokens, formatTokensExact } from '../../src/shared/usageFormat'
 
 const at = '2026-01-01T00:00:00.000Z'
 
@@ -48,12 +49,14 @@ function tool(id: string, toolKind: Extract<ConversationItem, { kind: 'tool-call
     error: null,
     diff,
     path: null,
-    images: []
+    images: [],
+    size: null,
+    facts: {}
   }
 }
 
-function page(epoch: string | null, items: ConversationItem[], olderCursor: string | null = null) {
-  return { epoch, items, olderCursor }
+function page(epoch: string | null, items: ConversationItem[], olderCursor: string | null = null, turns: AgentTurn[] = []) {
+  return { epoch, items, olderCursor, turns }
 }
 
 const ids = (state: TimelineState | null): string[] => state?.items.map((item) => item.id) ?? []
@@ -116,13 +119,6 @@ test.describe('timeline merging', () => {
 })
 
 test.describe('conversation expansion', () => {
-  const global: ConversationExpansionPreferences = { toolCall: true, diff: true, html: true, thinking: false, read: false }
-
-  test('the per-conversation override wins over the global preference key by key', () => {
-    expect(effectiveExpansion(global, undefined)).toEqual(global)
-    expect(effectiveExpansion(global, { read: true, toolCall: false })).toEqual({ ...global, read: true, toolCall: false })
-  })
-
   test('each pane takes its type from the item', () => {
     expect(paneKindOf(tool('r', 'read'))).toBe('read')
     expect(paneKindOf(tool('e', 'edit', '@@ -1 +1 @@\n-a\n+b'))).toBe('diff')
@@ -132,18 +128,9 @@ test.describe('conversation expansion', () => {
     expect(paneKindOf(message('m', 'hi'))).toBeNull()
   })
 
-  test('an override equal to the global value is dropped so it keeps following the global value', () => {
-    expect(withOverride(undefined, 'read', true, global)).toEqual({ read: true })
-    expect(withOverride({ read: true }, 'read', false, global)).toBeUndefined()
-    expect(withOverride({ read: true }, 'thinking', true, global)).toEqual({ read: true, thinking: true })
-  })
-
-  test('the agent config keeps a valid override and rejects an invalid one', () => {
-    const base = { provider: 'claude', model: null, mode: null, prompt: null }
-    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual({ ...base, expansion: { read: true } })
-    expect(agentEntity.parseConfig({ ...base, expansion: {} })).toEqual(base)
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { read: 'yes' } })).toThrow('expansion.read')
-    expect(() => agentEntity.parseConfig({ ...base, expansion: { everything: true } })).toThrow('expansion.everything')
+  test('an agent config carries no expansion of its own: the global preference decides', () => {
+    const base = { provider: 'claude', model: null, mode: null, thinking: null, prompt: null }
+    expect(agentEntity.parseConfig({ ...base, expansion: { read: true } })).toEqual(base)
   })
 })
 
@@ -505,6 +492,7 @@ test.describe('agent status', () => {
     provider: 'claude',
     model: 'opus',
     mode: 'plan',
+    thinkingOptionId: null,
     title: null,
     status: 'running',
     activity: 'running',
@@ -513,6 +501,7 @@ test.describe('agent status', () => {
     providerSubagents: [],
     children: [],
     lastError: null,
+    usage: null,
     updatedAt: at,
     ...overrides
   })
@@ -537,6 +526,119 @@ test.describe('agent status', () => {
     expect(lastAssistantExcerpt(items, 100)).toBe('Second line')
     expect(lastAssistantExcerpt([message('a', 'x'.repeat(20))], 10)).toBe(`${'x'.repeat(9)}…`)
     expect(lastAssistantExcerpt([tool('t', 'shell')], 10)).toBeNull()
+  })
+})
+
+test.describe('agent settings', () => {
+  const effort = [
+    { id: 'low', label: 'Low' },
+    { id: 'high', label: 'High', isDefault: true }
+  ]
+  const claude: AgentProviderInfo = {
+    id: 'claude',
+    label: 'Claude',
+    available: true,
+    status: 'ready',
+    error: null,
+    models: [
+      { id: 'haiku', label: 'Haiku' },
+      { id: 'opus', label: 'Opus', isDefault: true, thinkingOptions: effort, defaultThinkingOptionId: 'high' },
+      { id: 'sonnet', label: 'Sonnet', thinkingOptions: [] }
+    ],
+    modes: [],
+    defaultModeId: null
+  }
+
+  test('the agent runs the model Paseo reports, or the provider default when it reports none', () => {
+    expect(currentModel(claude, 'haiku')?.label).toBe('Haiku')
+    expect(currentModel(claude, null)?.label).toBe('Opus')
+    expect(currentModel(claude, 'unlisted')).toBeNull()
+    expect(currentModel(null, 'opus')).toBeNull()
+    expect(currentModel({ ...claude, models: [{ id: 'haiku', label: 'Haiku' }] }, null)).toBeNull()
+  })
+
+  test('thinking is offered only by a model with thinking options', () => {
+    expect(thinkingChoices(claude, 'opus')).toEqual(effort)
+    expect(thinkingChoices(claude, null)).toEqual(effort)
+    expect(thinkingChoices(claude, 'haiku')).toBeNull()
+    expect(thinkingChoices(claude, 'sonnet')).toBeNull()
+    expect(thinkingChoices(claude, 'unlisted')).toBeNull()
+    expect(thinkingChoices(null, 'opus')).toBeNull()
+  })
+})
+
+test.describe('agent usage', () => {
+  test('tokens and cost read compact like Paseo’s meter, and exact for the details', () => {
+    expect([999, 1_499, 48_213, 200_000, 1_000_000, 2_600_000].map(formatTokens)).toEqual(['999', '1k', '48k', '200k', '1m', '3m'])
+    expect(formatTokensExact(1_048_213)).toBe('1,048,213')
+    expect([0, 0.004213, 0.4213, 12.5].map(formatCost)).toEqual(['$0.00', '$0.0042', '$0.42', '$12.50'])
+    expect(formatCostExact(0.421337)).toBe('$0.421337')
+    expect(formatCostExact(3)).toBe('$3.00')
+    expect(formatShare(0.2411)).toBe('24%')
+  })
+
+  test('the outer ring is the share of the context window used', () => {
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000, contextWindowMaxTokens: 200_000 })).toMatchObject({
+      usedTokens: 50_000,
+      windowTokens: 200_000,
+      windowShare: 0.25
+    })
+    // Either count missing: no share.
+    expect(contextUsage('claude', { contextWindowUsedTokens: 50_000 })).toMatchObject({ usedTokens: 50_000, windowTokens: null, windowShare: null })
+    expect(contextUsage('claude', { outputTokens: 10 })).toMatchObject({ usedTokens: null, windowShare: null })
+    expect(contextUsage('claude', null)).toEqual({ usedTokens: null, windowTokens: null, windowShare: null, compactTokens: null, compactShare: null })
+  })
+
+  test('the inner ring is the share of the auto-compact threshold, only for providers that document their default', () => {
+    // Codex compacts at 90% of the model's window and reports 95% of it as the window: 272,000 → 258,400 → 244,800.
+    expect(autoCompactThreshold('codex', 258_400)).toBe(244_800)
+    // Pi keeps 16,384 tokens in reserve.
+    expect(autoCompactThreshold('pi', 200_000)).toBe(183_616)
+    for (const provider of ['claude', 'opencode', 'copilot', 'cursor', 'omp', 'antigravity', 'unknown']) {
+      expect(autoCompactThreshold(provider, 200_000), provider).toBeNull()
+    }
+    expect(contextUsage('codex', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: 244_800,
+      compactShare: 0.5
+    })
+    expect(contextUsage('claude', { contextWindowUsedTokens: 122_400, contextWindowMaxTokens: 258_400 })).toMatchObject({
+      compactTokens: null,
+      compactShare: null
+    })
+  })
+
+  test('a ring warns from 70% and turns critical above 90%', () => {
+    expect([0, 0.69, 0.7, 0.9, 0.91, 1.2].map(ringTone)).toEqual(['normal', 'normal', 'warning', 'warning', 'danger', 'danger'])
+  })
+
+  test('the details list every usage field exactly, and say which ones Paseo did not report', () => {
+    expect(
+      usageDetails('pi', {
+        inputTokens: 1_204,
+        cachedInputTokens: 46_100,
+        outputTokens: 3_517,
+        totalCostUsd: 0.421337,
+        contextWindowMaxTokens: 200_000,
+        contextWindowUsedTokens: 91_808
+      })
+    ).toEqual([
+      'Context used: 91,808 tokens',
+      'Context window: 200,000 tokens (46% used)',
+      'Auto-compact threshold: 183,616 tokens by default (50% reached)',
+      'Input tokens: 1,204',
+      'Cached input tokens: 46,100',
+      'Output tokens: 3,517',
+      'Cost: $0.421337'
+    ])
+    expect(usageDetails('claude', { contextWindowUsedTokens: 5_000 })).toEqual([
+      'Context used: 5,000 tokens',
+      'Context window: not reported',
+      'Auto-compact threshold: unknown for this provider',
+      'Input tokens: not reported',
+      'Cached input tokens: not reported',
+      'Output tokens: not reported',
+      'Cost: not reported'
+    ])
   })
 })
 
@@ -595,9 +697,13 @@ test.describe('Paseo children on their owner', () => {
 
   test('a mode shows its provider label, or its id when the provider does not list it', () => {
     const modes = [{ id: 'default', label: 'Always ask' }, { id: 'plan', label: 'Plan' }]
-    expect(modeLabel('plan', modes)).toBe('Plan')
-    expect(modeLabel('bypass', modes)).toBe('bypass')
-    expect(modeLabel('plan', null)).toBe('plan')
+    expect(choiceLabel('plan', modes)).toBe('Plan')
+    expect(choiceLabel('bypass', modes)).toBe('bypass')
+    expect(choiceLabel('plan', null)).toBe('plan')
+    // A reported value the provider does not list is still offered, so the selector shows it.
+    expect(choicesFor('bypass', modes)).toEqual([...modes, { id: 'bypass', label: 'bypass' }])
+    expect(choicesFor('plan', modes)).toEqual(modes)
+    expect(choicesFor(null, modes)).toEqual(modes)
   })
 
   test('provider modes are read once per connection and read again after a daemon switch or a reconnection', async () => {
@@ -648,10 +754,10 @@ test.describe('remembered conversation state', () => {
   test('outlives the mounted view, keeps the last answer it saw, and is dropped with its node', () => {
     const state = conversationState('node-remembered')
     expect(state.stale).toBe(true)
-    state.setTimeline({ epoch: 'e1', items: [message('a', 'The answer'), tool('t', 'shell')], olderCursor: null })
+    state.setTimeline({ epoch: 'e1', items: [message('a', 'The answer'), tool('t', 'shell')], olderCursor: null, turns: {} })
     expect(state.stale).toBe(false)
     // A newer window without assistant text keeps the last answer known.
-    state.setTimeline({ epoch: 'e1', items: [tool('u', 'read')], olderCursor: 'c1' })
+    state.setTimeline({ epoch: 'e1', items: [tool('u', 'read')], olderCursor: 'c1', turns: {} })
     expect(lastAssistantExcerpt(state.lastAnswer ? [state.lastAnswer] : [], 100)).toBe('The answer')
     state.draft = 'unsent'
     expect(conversationState('node-remembered')).toBe(state)
@@ -673,5 +779,196 @@ test.describe('remembered conversation state', () => {
     expect(remainingDraft('Hello\nand more typed meanwhile', 'Hello')).toBe('and more typed meanwhile')
     expect(remainingDraft('Replaced meanwhile', 'Hello')).toBe('Replaced meanwhile')
     expect(remainingDraft('', 'Hello')).toBe('')
+  })
+})
+
+test.describe('conversation layers', () => {
+  const thinking = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'thinking', text: id })
+  const todo = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'todo', items: [] })
+  const user = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null, messageId: null })
+  const error = (id: string): ConversationItem => ({ id, timestamp: at, kind: 'error', message: id })
+  const shape = (items: ConversationItem[]) =>
+    conversationRows(items).map((row) =>
+      row.kind === 'item' ? row.item.id : row.kind === 'turn' ? { turn: row.turn.turnId } : { steps: row.id, items: row.items.map((item) => item.id) }
+    )
+
+  test('each uninterrupted run of tool calls, thinking, and task lists is one group keyed by its first step', () => {
+    expect(
+      shape([user('u1'), thinking('t1'), tool('r1', 'read'), todo('d1'), tool('s1', 'shell'), message('a1', 'Found it'), tool('e1', 'edit'), message('a2', 'Done')])
+    ).toEqual(['u1', { steps: 't1', items: ['t1', 'r1', 'd1', 's1'] }, 'a1', { steps: 'e1', items: ['e1'] }, 'a2'])
+  })
+
+  test('messages, errors, and notices stay in the conversation layer and split the runs around them', () => {
+    expect(shape([tool('r1', 'read'), error('x1'), tool('r2', 'read'), { id: 'n1', timestamp: at, kind: 'notice', text: 'n' }, tool('r3', 'read')])).toEqual([
+      { steps: 'r1', items: ['r1'] },
+      'x1',
+      { steps: 'r2', items: ['r2'] },
+      'n1',
+      { steps: 'r3', items: ['r3'] }
+    ])
+    expect(shape([user('u1'), message('a1', 'A')])).toEqual(['u1', 'a1'])
+    expect(shape([])).toEqual([])
+  })
+
+  test('a run that grows at the end keeps its key, so its rendered group is kept', () => {
+    const before = conversationRows([user('u1'), tool('r1', 'read')])
+    const after = conversationRows([user('u1'), tool('r1', 'read'), tool('s1', 'shell')])
+    expect(before[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+    expect(after[1]).toMatchObject({ kind: 'steps', id: 'r1' })
+  })
+})
+
+test.describe('turn footers', () => {
+  const inTurn = (turnId: string, item: ConversationItem): ConversationItem => ({ ...item, turnId })
+  const sized = (id: string, approxTokens: number): ConversationItem => ({
+    ...(tool(id, 'shell') as Extract<ConversationItem, { kind: 'tool-call' }>),
+    size: { lines: 10, approxTokens }
+  })
+  const recorded: AgentTurn = { turnId: 'T1', usage: { inputTokens: 1_204, outputTokens: 3_517, totalCostUsd: 0.42 }, durationMs: 72_000 }
+  const turnRows = (items: ConversationItem[], context: Parameters<typeof conversationRows>[1]) =>
+    conversationRows(items, context).flatMap((row) => (row.kind === 'turn' ? [row] : []))
+
+  test('a finished turn ends with its usage and the sums of its tool calls, after its last item', () => {
+    const items = [
+      inTurn('T1', message('u1', 'Go')),
+      inTurn('T1', sized('s1', 1_000)),
+      inTurn('T1', sized('s2', 250)),
+      inTurn('T1', message('a1', 'Done')),
+      inTurn('T2', message('u2', 'Again'))
+    ]
+    const rows = conversationRows(items, { turns: { T1: recorded }, running: true, hasOlder: false })
+    expect(rows.map((row) => (row.kind === 'turn' ? `turn:${row.turn.turnId}` : row.kind === 'item' ? row.item.id : row.id))).toEqual([
+      'u1',
+      's1',
+      'a1',
+      'turn:T1',
+      'u2'
+    ])
+    expect(rows[3]).toEqual({
+      kind: 'turn',
+      id: 'turn:T1',
+      turn: { turnId: 'T1', record: recorded, toolCalls: 2, toolOutputTokens: 1_250, partial: false }
+    })
+  })
+
+  test('a turn is finished when Paseo reported it, when a newer turn follows, or when the agent is not working', () => {
+    const items = [inTurn('T0', sized('s0', 8)), inTurn('T1', sized('s1', 4))]
+    // T1 is the newest and unrecorded while the agent works: it may still be running.
+    expect(turnRows(items, { turns: {}, running: true, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0'])
+    expect(turnRows(items, { turns: { T1: recorded }, running: true, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0', 'T1'])
+    expect(turnRows(items, { turns: {}, running: false, hasOlder: false }).map((row) => row.turn.turnId)).toEqual(['T0', 'T1'])
+    // An unrecorded turn without tool calls has nothing to report; items without a turn have no footer.
+    expect(turnRows([inTurn('T0', message('a', 'Hi')), message('b', 'Legacy')], { turns: {}, running: false, hasOlder: false })).toEqual([])
+  })
+
+  test('the oldest loaded turn may have begun earlier, so its sums are lower bounds', () => {
+    const items = [inTurn('T1', sized('s1', 8)), inTurn('T2', sized('s2', 4))]
+    const rows = turnRows(items, { turns: {}, running: false, hasOlder: true })
+    expect(rows.map(({ turn }) => [turn.turnId, turn.partial])).toEqual([
+      ['T1', true],
+      ['T2', false]
+    ])
+  })
+
+  test('footer and header facts read compactly and exactly', () => {
+    expect(
+      turnFacts({ turnId: 'T1', record: { ...recorded, usage: { ...recorded.usage, cachedInputTokens: 46_100 } }, toolCalls: 7, toolOutputTokens: 18_200, partial: false })
+    ).toEqual([
+      { text: '1k in', detail: '1,204 input tokens' },
+      { text: '46k cached', detail: '46,100 cached input tokens' },
+      { text: '4k out', detail: '3,517 output tokens' },
+      { text: '$0.42', detail: 'Cost $0.42' },
+      { text: '1m 12s', detail: 'Took 1m 12s' },
+      { text: '7 tool calls', detail: '7 tool calls' },
+      { text: '≈18k tok tool output', detail: 'About 18,200 tokens of tool output (characters ÷ 4)' }
+    ])
+    expect(turnFacts({ turnId: 'T1', record: null, toolCalls: 1, toolOutputTokens: 40, partial: true }).map(({ text }) => text)).toEqual([
+      '1+ tool call',
+      '≈40+ tok tool output'
+    ])
+
+    const facts = (call: Parameters<typeof toolCallFacts>[0]) => toolCallFacts(call).map(({ text, tone }) => (tone ? `${text} (${tone})` : text))
+    expect(facts({ toolKind: 'shell', facts: { exitCode: 2 }, size: { lines: 312, approxTokens: 4_100 } })).toEqual([
+      'exit 2 (danger)',
+      '312 lines',
+      '≈4k tok'
+    ])
+    expect(facts({ toolKind: 'edit', facts: { linesAdded: 12, linesRemoved: 3 }, size: { lines: 20, approxTokens: 300 } })).toEqual([
+      '+12 (added)',
+      '−3 (removed)',
+      '≈300 tok'
+    ])
+    expect(facts({ toolKind: 'read', facts: { offset: 100, limit: 50 }, size: { lines: 1, approxTokens: 2 } })).toEqual([
+      'offset 100',
+      'limit 50',
+      '1 line',
+      '≈2 tok'
+    ])
+    expect(
+      facts({ toolKind: 'search', facts: { files: 1, matches: 48, truncated: true, durationMs: 120 }, size: null })
+    ).toEqual(['1 file', '48 matches', 'truncated', '120 ms'])
+    expect(
+      facts({ toolKind: 'fetch', facts: { httpStatus: 404, httpStatusText: 'Not Found', bytes: 14_200, durationMs: 4_250 }, size: null })
+    ).toEqual(['404 Not Found (danger)', '14.2 kB', '4.2 s'])
+    expect(facts({ toolKind: 'subagent', facts: { actions: 9 }, size: { lines: 3, approxTokens: 60 } })).toEqual(['9 tool calls', '3 lines', '≈60 tok'])
+    expect(facts({ toolKind: 'other', facts: {}, size: null })).toEqual([])
+  })
+
+  test('durations and sizes', () => {
+    expect([850, 4_250, 42_900, 72_000, 3_900_000].map(formatDuration)).toEqual(['850 ms', '4.2 s', '42 s', '1m 12s', '1h 5m'])
+    expect([512, 14_200, 3_100_000].map(formatBytes)).toEqual(['512 B', '14.2 kB', '3.1 MB'])
+  })
+
+  test('the timeline keeps the recorded turns of every page it merged, and drops them with the epoch', () => {
+    const first = mergeNewestPage(null, page('e1', [message('a', 'A')], null, [recorded]))
+    expect(first.turns).toEqual({ T1: recorded })
+    const unchanged = mergeNewestPage(first, page('e1', [message('a', 'A')], null, [recorded]))
+    expect(unchanged.turns).toBe(first.turns)
+    const later: AgentTurn = { turnId: 'T2', usage: null, durationMs: null }
+    const grown = mergeNewestPage(first, page('e1', [message('a', 'A'), message('b', 'B')], null, [later]))
+    expect(grown.turns).toEqual({ T1: recorded, T2: later })
+    expect(mergeOlderPage(grown, page('e1', [message('z', 'Z')], null, [{ ...recorded, turnId: 'T0' }]))!.turns).toHaveProperty('T0')
+    expect(mergeNewestPage(grown, page('e2', [message('c', 'C')])).turns).toEqual({})
+  })
+})
+
+test.describe('images sent with a prompt', () => {
+  const file = (name: string, type: string, size: number) => ({ name, type, size })
+
+  test('pasted or dropped files are attached within the type, size, and count limits, saying why others are not', () => {
+    const shot = file('shot.png', 'image/png', 1000)
+    expect(admitImages([shot, file('a.webp', 'image/webp', PROMPT_IMAGE_BYTE_LIMIT)], 0)).toEqual({
+      accepted: [shot, file('a.webp', 'image/webp', PROMPT_IMAGE_BYTE_LIMIT)],
+      problems: []
+    })
+    const { accepted, problems } = admitImages(
+      [file('icon.svg', 'image/svg+xml', 10), file('huge.jpg', 'image/jpeg', 6 * 1024 * 1024), shot, file('', 'image/bmp', 10)],
+      0
+    )
+    expect(accepted).toEqual([shot])
+    expect(problems).toEqual([
+      'icon.svg is not a PNG, JPEG, GIF, or WebP image.',
+      'huge.jpg is 6 MB; an image can be at most 3.75 MB.',
+      'The image is not a PNG, JPEG, GIF, or WebP image.'
+    ])
+    const many = Array.from({ length: 4 }, (_, index) => file(`${index}.png`, 'image/png', 10))
+    expect(admitImages(many, PROMPT_IMAGE_COUNT_LIMIT - 2)).toEqual({ accepted: many.slice(0, 2), problems: [TOO_MANY_IMAGES] })
+  })
+
+  test('the user’s own messages get back the images sent with them, matched by message id', () => {
+    const sentItem = (id: string, messageId: string | null): ConversationItem =>
+      ({ id, timestamp: at, kind: 'user-message', text: id, images: [], sender: null, messageId })
+    const items = [sentItem('u1', 'm-1'), message('a1', 'Seen'), sentItem('u2', 'm-2'), sentItem('u3', null)]
+    expect(withSentImages(items, new Map())).toBe(items)
+    const image = { source: imageDataUrl({ data: 'iVBORw0KGgo=', mimeType: 'image/png' }), mimeType: 'image/png' }
+    expect(image.source).toBe('data:image/png;base64,iVBORw0KGgo=')
+    const sent = new Map([['m-1', [image]]])
+    const shown = withSentImages(items, sent)
+    expect(shown[0]).toMatchObject({ id: 'u1', images: [image] })
+    expect(shown.slice(1)).toEqual(items.slice(1))
+    expect(shown[1]).toBe(items[1])
+    // The same timeline item keeps one rendered object, so it does not render again.
+    expect(withSentImages([...items], sent)[0]).toBe(shown[0])
+    expect(withSentImages(items, new Map([['m-9', [image]]]))).toBe(items)
   })
 })

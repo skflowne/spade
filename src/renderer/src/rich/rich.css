@@ -1,4 +1,4 @@
-/* Rich conversation content. Consumes the Control Room tokens loaded by the app shell.
+/* Rich conversation content, on the conversation type scale (--cr-conv-*) of the Control Room tokens.
    Wide content (code, tables, diagrams) scrolls inside its block and never widens the node. */
 
 .rich-markdown {
@@ -6,9 +6,14 @@
   max-width: 100%;
   color: var(--text);
   font-family: var(--font);
-  font-size: var(--cr-text-body);
-  line-height: 1.55;
+  font-size: var(--cr-conv-text-prose);
+  line-height: var(--cr-conv-leading-prose);
   overflow-wrap: anywhere;
+}
+
+/* Running text keeps a readable line length; code, tables, and diagrams use the full width. */
+.rich-markdown :is(p, .rich-heading, .rich-list, .rich-quote) {
+  max-width: var(--cr-conv-measure);
 }
 
 .rich-markdown > :first-child {
@@ -20,27 +25,27 @@
 }
 
 .rich-markdown p {
-  margin: var(--cr-space-4) 0;
+  margin: var(--cr-conv-space-block) 0;
 }
 
 .rich-heading {
-  margin: var(--cr-space-6) 0 var(--cr-space-4);
+  margin: calc(var(--cr-conv-space-block) * 2) 0 var(--cr-conv-space-block);
   line-height: 1.3;
   letter-spacing: -0.01em;
 }
 
 h1.rich-heading {
-  font-size: var(--cr-text-xl);
+  font-size: var(--cr-conv-text-h1);
   font-weight: 650;
 }
 
 h2.rich-heading {
-  font-size: var(--cr-text-lg);
+  font-size: var(--cr-conv-text-h2);
   font-weight: 650;
 }
 
 h3.rich-heading {
-  font-size: var(--cr-text-md);
+  font-size: var(--cr-conv-text-h3);
   font-weight: 600;
 }
 
@@ -48,7 +53,7 @@ h4.rich-heading,
 h5.rich-heading,
 h6.rich-heading {
   color: var(--muted);
-  font-size: var(--cr-text-body);
+  font-size: var(--cr-conv-text-prose);
   font-weight: 600;
 }
 
@@ -63,12 +68,12 @@ h6.rich-heading {
 /* Lists */
 
 .rich-list {
-  margin: var(--cr-space-4) 0;
+  margin: var(--cr-conv-space-block) 0;
   padding-left: var(--cr-space-8);
 }
 
 .rich-list li + li {
-  margin-top: var(--cr-space-2);
+  margin-top: calc(var(--cr-conv-space-block) / 3);
 }
 
 .rich-list--tight .rich-list__content > p {
@@ -105,7 +110,7 @@ h6.rich-heading {
 
 .rich-quote,
 .rich-callout {
-  margin: var(--cr-space-5) 0;
+  margin: var(--cr-conv-space-block) 0;
   padding: var(--cr-space-3) var(--cr-space-5);
   border-left: 2px solid var(--line);
   color: var(--muted);
@@ -146,14 +151,14 @@ h6.rich-heading {
 .rich-markdown .rich-callout__label {
   margin: 0 0 var(--cr-space-2);
   color: var(--callout-color);
-  font: 700 var(--cr-text-xs) var(--mono);
+  font: 700 var(--cr-conv-text-meta) var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 .rich-rule {
   height: 1px;
-  margin: var(--cr-space-6) 0;
+  margin: calc(var(--cr-conv-space-block) * 2) 0;
   border: 0;
   background: var(--line);
 }
@@ -162,7 +167,7 @@ h6.rich-heading {
 
 .rich-scroll {
   max-width: 100%;
-  margin: var(--cr-space-5) 0;
+  margin: var(--cr-conv-space-block) 0;
   overflow-x: auto;
   border: var(--cr-border);
   border-radius: var(--cr-radius-control);
@@ -186,7 +191,7 @@ h6.rich-heading {
 .rich-table th {
   background: var(--panel-2);
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
   font-weight: 650;
   white-space: nowrap;
 }
@@ -279,13 +284,16 @@ pre.rich-raw-html code {
   border: var(--cr-border);
   border-radius: var(--cr-radius-control);
   background: var(--cr-ink-950);
+  color: inherit;
+  font: inherit;
   vertical-align: middle;
 }
 
+/* Whole, at a bounded height: what the agent shows is content. */
 .rich-image img {
   display: block;
   max-width: 100%;
-  max-height: 240px;
+  max-height: 320px;
   object-fit: contain;
 }
 
@@ -295,7 +303,7 @@ pre.rich-raw-html code {
 }
 
 .rich-image--interactive:hover {
-  border-color: var(--faint);
+  border-color: var(--accent);
 }
 
 .rich-image--pending {
@@ -303,10 +311,64 @@ pre.rich-raw-html code {
   height: 64px;
 }
 
-.rich-image--missing {
+.rich-image--missing,
+.rich-image--remote {
   padding: var(--cr-space-2) var(--cr-space-4);
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
+}
+
+.rich-image--remote {
+  border-style: dashed;
+  cursor: pointer;
+}
+
+.rich-image--remote:hover {
+  border-color: var(--faint);
+  color: var(--text);
+}
+
+/* A paragraph of images alone: a row of figures. */
+.rich-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--cr-space-4);
+}
+
+.rich-figures .rich-image {
+  margin: 0;
+}
+
+/* A gallery tile: one height for the row, the image's own shape within bounds (RichImage), cropped from its
+   top where it exceeds them. An image shorter than the row keeps its own size. */
+.rich-image--tile {
+  --tile-height: 132px;
+
+  display: block;
+  flex: none;
+  height: min(var(--tile-height), var(--image-height, var(--tile-height)));
+  aspect-ratio: var(--image-aspect, 4 / 3);
+  margin: 0;
+}
+
+/* Much taller than wide (a full-page screenshot): cropped from its top rather than shown as a sliver. */
+.rich-image--tall {
+  height: min(320px, var(--image-height));
+  aspect-ratio: var(--image-aspect);
+}
+
+.rich-image--tile img,
+.rich-image--tall img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.rich-image--tile.rich-image--pending {
+  width: auto;
 }
 
 /* An image on another machine: loaded only when the user asks. */
@@ -317,7 +379,7 @@ pre.rich-raw-html code {
   padding: var(--cr-space-2) var(--cr-space-2) var(--cr-space-2) var(--cr-space-4);
   border-style: dashed;
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
 }
 
 .rich-image--network .rich-block__action {
@@ -329,7 +391,7 @@ pre.rich-raw-html code {
 .rich-block {
   min-width: 0;
   max-width: 100%;
-  margin: var(--cr-space-5) 0;
+  margin: var(--cr-conv-space-block) 0;
   overflow: hidden;
   border: var(--cr-border);
   border-radius: var(--cr-radius-control);
@@ -350,7 +412,7 @@ pre.rich-raw-html code {
 .rich-block__label {
   flex: none;
   color: var(--muted);
-  font: 700 var(--cr-text-xs) var(--mono);
+  font: 700 var(--cr-conv-text-meta) var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
@@ -359,7 +421,7 @@ pre.rich-raw-html code {
   flex: 1 1 4rem;
   min-width: 4rem;
   overflow: hidden;
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -412,7 +474,7 @@ pre.rich-raw-html code {
   border-bottom: var(--cr-border);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
-  font: var(--cr-text-sm) / 1.5 var(--mono);
+  font: var(--cr-conv-text-code) / var(--cr-conv-leading-code) var(--mono);
   white-space: pre-wrap;
 }
 
@@ -423,7 +485,7 @@ pre.rich-raw-html code {
   padding: var(--cr-space-5);
   overflow-x: auto;
   color: var(--text);
-  font: var(--cr-text-sm) / 1.6 var(--mono);
+  font: var(--cr-conv-text-code) / var(--cr-conv-leading-code) var(--mono);
   tab-size: 2;
   white-space: pre;
   overflow-wrap: normal;
@@ -508,7 +570,7 @@ pre.rich-raw-html code {
 
 .rich-mermaid__diagram--loading {
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
 }
 
 /* HTML answers */
@@ -529,7 +591,7 @@ pre.rich-raw-html code {
   margin: 0;
   padding: var(--cr-space-6) var(--cr-space-5);
   color: var(--muted);
-  font-size: var(--cr-text-sm);
+  font-size: var(--cr-conv-text-code);
   text-align: center;
 }
 

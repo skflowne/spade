@@ -790,65 +790,9 @@ legend {
 
 /* --- Canvas --- */
 
-.canvas-frame {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100%;
-}
-
-.canvas-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cr-space-6);
-  min-height: 52px;
-  padding: var(--cr-space-4) var(--cr-space-6);
-  border-bottom: var(--cr-border);
-  background: var(--panel);
-}
-
-.canvas-toolbar__project {
-  display: flex;
-  align-items: baseline;
-  gap: var(--cr-space-5);
-  min-width: 0;
-}
-
-.canvas-toolbar__project h1 {
-  font-size: var(--cr-text-md);
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.canvas-toolbar__project span {
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canvas-toolbar__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--cr-space-2);
-}
-
-.canvas-toolbar__divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 var(--cr-space-4);
-  background: var(--line);
-}
-
-.canvas-toolbar__zoom {
-  min-width: 56px;
-  font-family: var(--mono);
-  font-size: var(--cr-text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
 .canvas-stage {
   display: flex;
+  height: 100%;
   min-height: 0;
 }
 
@@ -905,7 +849,16 @@ legend {
   --xy-edge-stroke-width: 1.5;
   --xy-node-border-radius: var(--cr-radius-panel);
   --xy-resize-background-color: var(--accent);
+  --xy-selection-background-color: rgba(var(--accent-rgb), 0.08);
+  --xy-selection-border: 1px dashed var(--accent);
   background: var(--canvas);
+}
+
+/* React Flow covers a box-selected group with a rectangle of its own that takes every click on the nodes under
+   it. SPADE never shows it: selected nodes stay usable, a drag on any selected header moves them all, and a
+   right-click on one opens the selection's menu. */
+.react-flow__nodesselection {
+  display: none;
 }
 
 .react-flow__pane.draggable:not(.dragging) {
@@ -1035,6 +988,11 @@ legend {
   text-transform: uppercase;
 }
 
+.spade-node__hidden {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .spade-node__status {
   display: flex;
   flex: none;
@@ -1053,14 +1011,8 @@ legend {
   cursor: default;
 }
 
-.spade-node__branch--hidden {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
-  font: 700 var(--cr-text-xs) var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-
-/* A side drawer hangs outside the node's right edge, at the node's height; the node itself never resizes. */
+/* A side drawer hangs outside the node's right edge, at the node's height; the node itself never resizes.
+   Placement keeps new nodes clear of this footprint: keep DRAWER_* in src/shared/layout.ts in step. */
 .spade-node__drawer {
   position: absolute;
   top: 0;
@@ -1267,6 +1219,19 @@ legend {
   white-space: nowrap;
 }
 
+.cr-menu__item--open {
+  background: var(--panel-2);
+}
+
+.cr-menu__submenu-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  margin-left: auto;
+  padding-left: var(--cr-space-5);
+  color: var(--muted);
+}
+
 .cr-menu__detail {
   flex: none;
   margin-left: auto;
@@ -1358,24 +1323,113 @@ kbd {
   font-size: var(--cr-text-sm);
 }
 
-/* --- Toolbar additions --- */
-
-.canvas-toolbar__controls .cr-icon-button:disabled,
-.canvas-toolbar__controls .cr-icon-button:disabled:hover {
-  border-color: transparent;
-  background: transparent;
-  color: var(--faint);
-  cursor: not-allowed;
+.settings-group--choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-4);
 }
 
-.canvas-toolbar__toggle[aria-pressed='true'],
-.canvas-toolbar__icon-toggle[aria-pressed='true'] {
+.settings-group--choices .settings-group__hint {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+/* --- The canvas's sidebar section and view controls --- */
+
+.sidebar__canvas {
+  display: grid;
+}
+
+.sidebar__canvas:empty {
+  display: none;
+}
+
+.canvas-sidebar {
+  display: grid;
+  gap: var(--cr-space-2);
+  padding-top: var(--cr-space-4);
+  border-top: var(--cr-border);
+}
+
+.canvas-sidebar .sidebar__heading {
+  padding-top: 0;
+  padding-bottom: var(--cr-space-2);
+}
+
+.canvas-sidebar__entry,
+.shortcuts-help__trigger {
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 var(--cr-space-2);
+}
+
+.shortcuts-help__trigger {
+  justify-content: flex-start;
+}
+
+.canvas-sidebar__entry[aria-pressed='true'],
+.view-controls__toggle[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
 }
 
-.toolbar-count {
+.react-flow__panel.view-controls {
+  /* Its sized box keeps the zoom readout's text changes from re-laying out the canvas, where they
+     would delay the hit-testing of a live web page just activated. */
+  contain: size layout style;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--cr-space-2);
+  border: var(--cr-border);
+  border-radius: var(--cr-radius-control);
+  background: var(--panel);
+  box-shadow: var(--cr-shadow-1);
+}
+
+.react-flow__panel.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--cr-radius-control);
+  background: var(--panel);
+  box-shadow: var(--cr-shadow-2);
+}
+
+.selection-bar .cr-button {
+  min-height: 26px;
+  padding: 0 var(--cr-space-3);
+}
+
+.selection-bar__menu svg {
+  font-size: var(--cr-text-xs);
+}
+
+.selection-bar__count {
+  padding: 0 var(--cr-space-3);
+  border-right: var(--cr-border);
+  color: var(--accent);
+  font: 700 var(--cr-text-xs) var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.view-controls .cr-button {
+  min-height: 26px;
+  padding: 0 var(--cr-space-3);
+}
+
+.view-controls__zoom {
+  min-width: 52px;
+  font-family: var(--mono);
+  font-size: var(--cr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-badge {
   display: inline-grid;
   place-items: center;
   min-width: 18px;
@@ -1392,7 +1446,7 @@ kbd {
   position: relative;
   display: flex;
   align-items: center;
-  margin-left: var(--cr-space-3);
+  margin-bottom: var(--cr-space-2);
 }
 
 .search-box__glyph {
@@ -1404,7 +1458,7 @@ kbd {
 }
 
 .search-box__input.cr-input {
-  width: 210px;
+  width: 100%;
   min-height: 30px;
   padding: 0 56px 0 var(--cr-space-9);
   font-size: var(--cr-text-sm);
@@ -1424,9 +1478,10 @@ kbd {
   display: none;
 }
 
+/* The search box sits low in the sidebar: results open upward, over the canvas when wider than the sidebar. */
 .search-results {
   position: absolute;
-  top: calc(100% + var(--cr-space-2));
+  bottom: calc(100% + var(--cr-space-2));
   left: 0;
   z-index: 40;
   display: grid;
@@ -1460,7 +1515,6 @@ kbd {
 .search-result__icon,
 .activity-entry__icon,
 .archived-entry__icon,
-.breadcrumb__icon,
 .node-tree__icon {
   display: grid;
   flex: none;
@@ -1498,10 +1552,11 @@ kbd {
   position: relative;
 }
 
+/* Beside the sidebar, over the canvas, its bottom level with the trigger. */
 .shortcuts-help__popover {
   position: absolute;
-  top: calc(100% + var(--cr-space-3));
-  right: 0;
+  bottom: 0;
+  left: calc(100% + var(--cr-space-8));
   z-index: 40;
   display: grid;
   gap: var(--cr-space-5);
@@ -1727,82 +1782,6 @@ kbd {
   padding: 0 var(--cr-space-4);
 }
 
-/* --- Focus bar (breadcrumb) --- */
-
-.react-flow__panel.focus-bar {
-  max-width: calc(100% - 32px);
-  margin: var(--cr-space-5);
-}
-
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-  padding: var(--cr-space-2);
-  overflow: hidden;
-  border: var(--cr-border);
-  border-radius: var(--cr-radius-control);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  box-shadow: var(--cr-shadow-1);
-  list-style: none;
-}
-
-.breadcrumb__item {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.breadcrumb__separator {
-  display: inline-flex;
-  padding: 0 var(--cr-space-1);
-  color: var(--faint);
-}
-
-.breadcrumb__segment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cr-space-3);
-  min-width: 0;
-  max-width: 200px;
-  height: 26px;
-  padding: 0 var(--cr-space-4);
-  border: 1px solid transparent;
-  border-radius: var(--cr-radius-compact);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--cr-text-sm);
-  cursor: pointer;
-}
-
-.breadcrumb__segment:hover {
-  border-color: var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-.breadcrumb__segment--current {
-  color: var(--text);
-  font-weight: 650;
-}
-
-.breadcrumb__segment--archived .breadcrumb__title {
-  color: var(--faint);
-  text-decoration: line-through;
-}
-
-.breadcrumb__icon {
-  width: 18px;
-  height: 18px;
-}
-
-.breadcrumb__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* --- Minimap --- */
 
 .react-flow.dark {
@@ -1907,21 +1886,6 @@ kbd {
 .spade-node__header:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.spade-node__related {
-  grid-auto-flow: column;
-  gap: var(--cr-space-1);
-}
-
-.spade-node__related--shared {
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  color: var(--accent);
-}
-
-.spade-node__reference-count {
-  font: 700 var(--cr-text-xs) var(--mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .spade-node__agent-change {

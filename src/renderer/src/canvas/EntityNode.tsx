@@ -2,19 +2,20 @@ import { Component, memo, useCallback, useEffect, useId, useMemo, useState, type
 import { Handle, NodeResizer, Position, useReactFlow, useStore, type Node, type NodeProps } from '@xyflow/react'
 import type { CanvasNode } from '@shared/domain'
 import { entityRenderers, resolveEntity } from '../entities'
-import type { EntityHost, NodeStatus } from '../entities/types'
-import { useDrawerOpen, useSpadeStore } from '../store/hooks'
+import type { EntityHost, EntityMenuAction, NodeStatus } from '../entities/types'
+import { useDrawerOpen, useRestorable, useSpadeStore } from '../store/hooks'
 import { DetailList } from '../ui/fields'
 import { MenuButton, type MenuItem } from '../ui/Menu'
 import { usePrompts } from '../ui/prompts'
 import { StatusBadge } from '../ui/StatusBadge'
 import { useAgentChange, useCanvasActions, useCanvasInteraction, useCanvasProject } from './CanvasContext'
-import { archivedEntryOf, newlyArchived } from './model/archivedNodes'
+import { archivedEntryOf } from './model/archivedNodes'
 import { canvasIndex } from './model/canvasIndex'
 import { detailForZoom } from './model/levelOfDetail'
-import { RelatedMenu } from './RelatedMenu'
+import { NODE_VIEW_KEYS, type NodeViewAction } from './model/shortcuts'
+import { useNodeMenuItems } from './nodeMenu'
 import type { NodeView } from './viewModel'
-import { icons } from '../ui/icons'
+import { icons, type Icon } from '../ui/icons'
 import { EntityTypeIcon } from '../entities/EntityTypeIcon'
 
 export type EntityNodeData = { record: CanvasNode; view: NodeView }
@@ -24,7 +25,7 @@ export type EntityFlowNode = Node<EntityNodeData, 'entity'>
 export const DRAG_HANDLE_CLASS = 'spade-node__drag'
 // The smallest size the resize grips allow. A UI constraint on resizing by hand, not a rule on node records:
 // commands from agents or the CLI may store any positive size.
-const MIN_RESIZE_SIZE = { width: 240, height: 140 }
+export const MIN_RESIZE_SIZE = { width: 240, height: 140 }
 
 // The generic node wrapper (plan §6, container-owned behavior) around every entity body. Memoized: React Flow
 // re-renders its node wrappers whenever the canvas's handlers or other nodes change; this node and its body
@@ -40,6 +41,8 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
   const [status, setStatus] = useState<NodeStatus | null>(null)
   const [attention, setAttention] = useState(false)
   const store = useSpadeStore()
+  const prompts = usePrompts()
+  const restorable = useRestorable(id)
   // A primitive selector: the node re-renders when the zoom crosses the threshold, not on every zoom frame.
   const detail = useStore((state) => detailForZoom(state.transform[2]))
   const agentChange = useAgentChange(id)
@@ -60,10 +63,17 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
       requestSpawn: actions.requestSpawn,
       focusNode: (nodeId) => actions.focusNode(nodeId),
       setStatus,
-      notify: (message) => store.notify(message)
+      notify: (message) => store.notify(message),
+      confirm: prompts.confirm
     }),
-    [actions, store]
+    [actions, store, prompts]
   )
+
+  const menuItems = useNodeMenuItems({ record, view, host, resolved, restorable })
+  const closeAction =
+    resolved.kind === 'ready' && resolved.renderer.closeAction
+      ? resolved.renderer.closeAction({ node: record, config: resolved.config, project, canvas: actions.getCanvas(), host })
+      : null
 
   const Status = resolved.kind === 'ready' ? resolved.renderer.Status : undefined
   const className = [
@@ -83,7 +93,20 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
 
   return (
     <>
-      <article className={className} data-testid="canvas-node" data-node-id={id} data-detail={detail} aria-labelledby={titleId}>
+      <article
+        className={className}
+        data-testid="canvas-node"
+        data-node-id={id}
+        data-detail={detail}
+        aria-labelledby={titleId}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (picking) return
+          const at = { x: event.clientX, y: event.clientY }
+          if (selected && actions.openSelectionMenu(id, at)) return
+          actions.openContextMenu({ at, label: `Actions for ${record.title}`, items: menuItems() })
+        }}
+      >
         <NodeResizer
           isVisible={!record.collapsed && !picking}
           minWidth={MIN_RESIZE_SIZE.width}
@@ -92,7 +115,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
           handleClassName="spade-node__resize-handle"
           onResizeEnd={(_event, params) => actions.finishResize(id, params)}
         />
-        <Handle type="target" position={Position.Left} isConnectable={false} className="spade-node__handle" />
+        <Handle type="target" position={Position.Top} isConnectable={false} className="spade-node__handle" />
         <header
           className={`spade-node__header ${DRAG_HANDLE_CLASS}`}
           data-testid="node-header"
@@ -121,6 +144,9 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             <NodeTitle id={titleId} record={record} />
             <p className="spade-node__meta">
               <span className="spade-node__type">{typeName}</span>
+              {record.branchCollapsed && view.hiddenDescendantCount > 0 ? (
+                <span className="spade-node__hidden"> · {view.hiddenDescendantCount} hidden</span>
+              ) : null}
               {agentChange ? (
                 <span
                   className="spade-node__agent-change"
@@ -151,7 +177,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             ) : null}
             {status ? <StatusBadge status={status} /> : null}
           </div>
-          <NodeControls record={record} view={view} host={host} resolved={resolved} />
+          <NodeControls record={record} restorable={restorable} closeAction={closeAction} menuItems={menuItems} />
         </header>
         {view.parentArchived ? <ParentArchived nodeId={id} /> : null}
         {record.collapsed ? null : (
@@ -160,8 +186,12 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             data-testid="node-body"
             data-active={active}
             data-detail={detail}
-            onClick={() => {
-              if (!picking && !active) actions.setActiveNode(id)
+            onClick={(event) => {
+              if (picking) return
+              // An active body owns its clicks: a modified click inside it never changes the canvas selection.
+              if (active) event.stopPropagation()
+              // A modified click on an inactive body only adds the node to the selection or takes it out.
+              else if (!event.shiftKey && !event.ctrlKey && !event.metaKey) actions.setActiveNode(id)
             }}
           >
             <div className="spade-node__content" inert={!active}>
@@ -182,7 +212,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
             </div>
           </div>
         )}
-        <Handle type="source" position={Position.Right} isConnectable={false} className="spade-node__handle" />
+        <Handle type="source" position={Position.Bottom} isConnectable={false} className="spade-node__handle" />
       </article>
       {Drawer && drawerOpen && detail === 'full' && resolved.kind === 'ready' ? (
         // Outside the node's box: the node keeps its size and its body its width.
@@ -233,149 +263,57 @@ function NodeTitle({ id, record }: { id: string; record: CanvasNode }): React.JS
   )
 }
 
+// The header's buttons: the node's view (readable focus, fit, full height, restore), its close button when its
+// type has one, and its ⋯ menu. Everything else a node can do is in that menu.
 function NodeControls({
   record,
-  view,
-  host,
-  resolved
+  restorable,
+  closeAction,
+  menuItems
 }: {
   record: CanvasNode
-  view: NodeView
-  host: EntityHost
-  resolved: ReturnType<typeof resolveEntity>
+  restorable: boolean
+  closeAction: EntityMenuAction | null
+  menuItems: () => MenuItem[]
 }): React.JSX.Element {
-  const project = useCanvasProject()
   const actions = useCanvasActions()
-  const store = useSpadeStore()
-  const prompts = usePrompts()
-  const nodeId = record.id
-  const hasChildren = view.childCount > 0
-  const branchHidden = record.branchCollapsed
-  const run = (command: Parameters<typeof actions.execute>[0]): void => void actions.execute(command)
-
-  // Archiving is undoable from the confirmation it shows. Undo restores exactly what this archive archived:
-  // nodes in the branch that were archived before stay archived.
-  const archive = async (branch: boolean): Promise<void> => {
-    const archived = newlyArchived(canvasIndex(actions.getCanvas()), nodeId, branch)
-    const response = await actions.execute({ type: branch ? 'archiveBranch' : 'archiveNode', nodeId })
-    if (!response.ok) return
-    const count = archived.length
-    const what = branch ? `the branch “${record.title}” (${count} ${count === 1 ? 'node' : 'nodes'})` : `“${record.title}”`
-    store.inform(`Archived ${what}.`, {
-      label: 'Undo',
-      run: () => {
-        for (const id of archived) void actions.execute({ type: 'restoreNode', nodeId: id })
-      }
-    })
-  }
-
-  const removeNode = async (): Promise<void> => {
-    const canvas = actions.getCanvas()
-    const tree = canvasIndex(canvas).tree
-    const children = tree.childrenOf(nodeId).length
-    const parentId = tree.parentOf(nodeId)
-    const parentTitle = canvas.nodes.find((node) => node.id === parentId)?.title
-    const consequence =
-      children === 0
-        ? 'It has no children.'
-        : `Its ${children} ${children === 1 ? 'child moves' : 'children move'} up to ${parentTitle ?? 'the top level as new roots'}.`
-    const confirmed = await prompts.confirm({
-      title: `Remove ${record.title}?`,
-      message: (
-        <>
-          <p>{consequence}</p>
-          <p>Only SPADE's record of the node is removed. Nothing on disk or in Paseo is deleted.</p>
-        </>
-      ),
-      confirmLabel: 'Remove node',
-      danger: true
-    })
-    if (confirmed) run({ type: 'removeNode', nodeId })
-  }
-
-  const removeBranch = async (): Promise<void> => {
-    const count = canvasIndex(actions.getCanvas()).tree.branchOf(nodeId).length
-    const confirmed = await prompts.confirm({
-      title: `Remove the branch ${record.title}?`,
-      message: (
-        <>
-          <p>
-            {record.title} and everything below it are removed from the canvas: {count} {count === 1 ? 'node' : 'nodes'}.
-          </p>
-          <p>Only SPADE's records are removed. Nothing on disk or in Paseo is deleted.</p>
-        </>
-      ),
-      confirmLabel: 'Remove branch',
-      danger: true
-    })
-    if (confirmed) run({ type: 'removeBranch', nodeId })
-  }
-
-  const items = (): MenuItem[] => {
-    const entityItems: MenuItem[] =
-      resolved.kind === 'ready' && resolved.renderer.menuActions
-        ? resolved.renderer
-            .menuActions({ node: record, config: resolved.config, project, host })
-            .map((action) => ({ label: action.label, onSelect: action.onSelect, disabled: action.disabled, danger: action.danger }))
-        : []
-    return [
-      ...entityItems,
-      ...(entityItems.length > 0 ? (['separator'] as const) : []),
-      { label: 'Spawn connected…', onSelect: () => actions.openCreate({ sourceNodeId: nodeId }) },
-      { label: 'Connect existing…', onSelect: () => void actions.connectExisting(nodeId) },
-      { label: 'Move to…', onSelect: () => actions.openMove(nodeId) },
-      'separator',
-      { label: 'Fit', onSelect: () => actions.focusNode(nodeId, 'fit') },
-      { label: 'Full height', onSelect: () => actions.focusNode(nodeId, 'full-height') },
-      'separator',
-      record.collapsed
-        ? { label: 'Expand node', onSelect: () => run({ type: 'expandNode', nodeId }) }
-        : { label: 'Collapse node', onSelect: () => run({ type: 'collapseNode', nodeId }) },
-      ...(hasChildren
-        ? [
-            branchHidden
-              ? { label: 'Expand branch', onSelect: () => run({ type: 'expandBranch', nodeId }) }
-              : { label: 'Collapse branch', onSelect: () => run({ type: 'collapseBranch', nodeId }) }
-          ]
-        : []),
-      'separator',
-      { label: 'Archive node', onSelect: () => void archive(false) },
-      ...(hasChildren ? [{ label: 'Archive branch', onSelect: () => void archive(true) }] : []),
-      { label: 'Remove node…', onSelect: () => void removeNode(), danger: true },
-      ...(hasChildren ? [{ label: 'Remove branch…', onSelect: () => void removeBranch(), danger: true }] : [])
-    ]
-  }
+  const viewButton = (action: NodeViewAction, label: string, description: string, Glyph: Icon): React.JSX.Element => (
+    <button
+      type="button"
+      className="cr-icon-button"
+      aria-label={label}
+      title={`${description} (${NODE_VIEW_KEYS[action]})`}
+      onClick={(event) => {
+        event.stopPropagation()
+        actions.viewNode(record.id, action)
+      }}
+    >
+      <Glyph />
+    </button>
+  )
 
   return (
     <div className="spade-node__controls nodrag">
-      <RelatedMenu record={record} referenceCount={view.referenceCount} />
-      {hasChildren ? (
+      {record.collapsed ? null : viewButton('focus', 'Focus', 'Focus: fill the screen at 100%', icons.focus)}
+      {viewButton('fit', 'Fit', 'Fit', icons.fit)}
+      {viewButton('full-height', 'Full height', 'Full height', icons.fullHeight)}
+      {restorable ? viewButton('restore', 'Restore size', 'Restore the size from before focus', icons.restoreSize) : null}
+      {closeAction ? (
         <button
           type="button"
-          className={branchHidden ? 'cr-icon-button spade-node__branch spade-node__branch--hidden' : 'cr-icon-button spade-node__branch'}
-          aria-label={branchHidden ? `Expand branch (${view.hiddenDescendantCount} hidden)` : 'Collapse branch'}
-          title={branchHidden ? `Expand branch (${view.hiddenDescendantCount} hidden)` : 'Collapse branch'}
+          className="cr-icon-button"
+          aria-label={closeAction.label}
+          title={closeAction.label}
+          disabled={closeAction.disabled}
           onClick={(event) => {
             event.stopPropagation()
-            run({ type: branchHidden ? 'expandBranch' : 'collapseBranch', nodeId })
+            closeAction.onSelect()
           }}
         >
-          {branchHidden ? `+${view.hiddenDescendantCount}` : <icons.collapseBranch />}
+          <icons.close />
         </button>
       ) : null}
-      <button
-        type="button"
-        className="cr-icon-button"
-        aria-label={record.collapsed ? 'Expand node' : 'Collapse node'}
-        title={record.collapsed ? 'Expand node' : 'Collapse node'}
-        onClick={(event) => {
-          event.stopPropagation()
-          run({ type: record.collapsed ? 'expandNode' : 'collapseNode', nodeId })
-        }}
-      >
-        {record.collapsed ? <icons.collapsed /> : <icons.expanded />}
-      </button>
-      <MenuButton label="Node actions" menuLabel={`Actions for ${record.title}`} className="cr-icon-button" items={items}>
+      <MenuButton label="Node actions" menuLabel={`Actions for ${record.title}`} className="cr-icon-button" items={menuItems}>
         <icons.more />
       </MenuButton>
     </div>

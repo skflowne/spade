@@ -1,6 +1,18 @@
-import { AGENT_TIMELINE_PAGE_LIMIT, type AgentTimelineQuery, type PermissionBehavior } from '../../shared/agents'
+import {
+  AGENT_TIMELINE_PAGE_LIMIT,
+  PROMPT_IMAGE_BYTE_LIMIT,
+  PROMPT_IMAGE_COUNT_LIMIT,
+  PROMPT_IMAGE_MIME_TYPES,
+  base64ByteLength,
+  formatImageBytes,
+  type AgentTimelineQuery,
+  type PermissionBehavior,
+  type PromptImage,
+  type PromptInput
+} from '../../shared/agents'
 import { imageEntity, type ImageSource } from '../../shared/builtinEntities'
 import type { PathAccessOptions } from '../../shared/ipc'
+import { IMAGE_MIME_TYPES, sniffImageType } from '../files/imageFormat'
 
 // Renderer arguments are untrusted: every handler checks them here before calling a service.
 export class InvalidArgumentError extends Error {
@@ -24,6 +36,11 @@ export function id(value: unknown, name: string): string {
   return value
 }
 
+export function ids(value: unknown, name: string): string[] {
+  if (!Array.isArray(value)) throw new InvalidArgumentError(`${name} must be an array`)
+  return value.map((entry, index) => id(entry, `${name}[${index}]`))
+}
+
 export function text(value: unknown, name: string, options: { allowEmpty?: boolean } = {}): string {
   if (typeof value !== 'string' || value.length > TEXT_LENGTH_LIMIT) {
     throw new InvalidArgumentError(`${name} must be a string`)
@@ -43,7 +60,7 @@ export function fields(value: unknown, name: string, allowed: readonly string[])
 }
 
 export function settingsPatch(value: unknown): Fields {
-  return fields(value, 'patch', ['agentDefaults', 'conversationExpansion', 'paseoUrl'])
+  return fields(value, 'patch', ['agentDefaults', 'conversationExpansion', 'conversationTextSize', 'paseoUrl'])
 }
 
 export function timelineQuery(value: unknown): AgentTimelineQuery | undefined {
@@ -61,14 +78,49 @@ export function timelineQuery(value: unknown): AgentTimelineQuery | undefined {
   return parsed
 }
 
-export function promptInput(value: unknown): { text: string; contextNodeIds?: string[] } {
-  const input = fields(value, 'input', ['text', 'contextNodeIds'])
-  const parsed: { text: string; contextNodeIds?: string[] } = { text: text(input.text, 'input.text') }
+export function promptInput(value: unknown): PromptInput {
+  const input = fields(value, 'input', ['text', 'contextNodeIds', 'images'])
+  const images = input.images === undefined ? [] : promptImages(input.images)
+  const parsed: PromptInput = { text: text(input.text, 'input.text', { allowEmpty: images.length > 0 }) }
   if (input.contextNodeIds !== undefined) {
-    if (!Array.isArray(input.contextNodeIds)) throw new InvalidArgumentError('input.contextNodeIds must be an array')
-    parsed.contextNodeIds = input.contextNodeIds.map((entry, index) => id(entry, `input.contextNodeIds[${index}]`))
+    parsed.contextNodeIds = ids(input.contextNodeIds, 'input.contextNodeIds')
   }
+  if (images.length > 0) parsed.images = images
   return parsed
+}
+
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+// Base64 characters decoded to recognize the format; every signature sniffImageType checks for rasters fits.
+const SNIFF_CHARACTERS = 16
+
+function promptImages(value: unknown): PromptImage[] {
+  if (!Array.isArray(value)) throw new InvalidArgumentError('input.images must be an array')
+  if (value.length > PROMPT_IMAGE_COUNT_LIMIT) {
+    throw new InvalidArgumentError(`A message can carry at most ${PROMPT_IMAGE_COUNT_LIMIT} images.`)
+  }
+  return value.map((entry, index) => {
+    const name = `input.images[${index}]`
+    const image = fields(entry, name, ['data', 'mimeType'])
+    const { data, mimeType } = image
+    if (typeof mimeType !== 'string' || !PROMPT_IMAGE_MIME_TYPES.includes(mimeType)) {
+      throw new InvalidArgumentError(`${name}.mimeType must be one of ${PROMPT_IMAGE_MIME_TYPES.join(', ')}`)
+    }
+    // The length check runs first so an oversized string is never scanned.
+    if (typeof data !== 'string' || data.length === 0 || data.length % 4 !== 0) {
+      throw new InvalidArgumentError(`${name}.data must be base64`)
+    }
+    if (data.length > (PROMPT_IMAGE_BYTE_LIMIT / 3) * 4) {
+      throw new InvalidArgumentError(
+        `Image ${index + 1} is ${formatImageBytes(base64ByteLength(data))}; an image can be at most ${formatImageBytes(PROMPT_IMAGE_BYTE_LIMIT)}.`
+      )
+    }
+    if (!BASE64.test(data)) throw new InvalidArgumentError(`${name}.data must be base64`)
+    const sniffed = sniffImageType(new Uint8Array(Buffer.from(data.slice(0, SNIFF_CHARACTERS), 'base64')))
+    if (sniffed === null || IMAGE_MIME_TYPES[sniffed] !== mimeType) {
+      throw new InvalidArgumentError(`${name}.data does not hold ${mimeType} data`)
+    }
+    return { data, mimeType }
+  })
 }
 
 export function permissionBehavior(value: unknown): PermissionBehavior {

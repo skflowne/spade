@@ -47,7 +47,8 @@ const bridge: SpadeHostBridge = {
   canvas: {
     get: (projectId) => unwrap('canvas.get', projectId),
     onChanged: listen(SPADE_HOST_EVENTS.canvasChanged),
-    execute: (projectId, command) => request('canvas.execute', projectId, command)
+    execute: (projectId, command) => request('canvas.execute', projectId, command),
+    setOpenDrawers: (nodeIds) => request('canvas.setOpenDrawers', nodeIds)
   },
   agents: {
     listProviders: () => request('agents.listProviders'),
@@ -56,6 +57,7 @@ const bridge: SpadeHostBridge = {
     getTimeline: (nodeId, query) => request('agents.getTimeline', nodeId, query),
     onTimelineChanged: listen(SPADE_HOST_EVENTS.agentTimelineChanged),
     prompt: (nodeId, input) => request('agents.prompt', nodeId, input),
+    start: (nodeId, input) => request('agents.start', nodeId, input),
     interrupt: (nodeId) => request('agents.interrupt', nodeId),
     respondToPermission: (nodeId, requestId, behavior) =>
       request('agents.respondToPermission', nodeId, requestId, behavior),
@@ -63,7 +65,10 @@ const bridge: SpadeHostBridge = {
     respondToAgentPermission: (agentId, requestId, behavior) =>
       request('agents.respondToAgentPermission', agentId, requestId, behavior),
     setMode: (agentId, modeId) => request('agents.setMode', agentId, modeId),
+    setModel: (agentId, modelId) => request('agents.setModel', agentId, modelId),
+    setThinking: (agentId, thinkingOptionId) => request('agents.setThinking', agentId, thinkingOptionId),
     expandChild: (ownerNodeId, agentId) => request('agents.expandChild', ownerNodeId, agentId),
+    close: (nodeId) => request('agents.close', nodeId),
     refreshConnection: () => request('agents.refreshConnection')
   },
   files: {

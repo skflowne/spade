@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import type { ConversationExpansionPreferences } from '@shared/domain'
+import type { ConversationExpansionPreferences, ConversationTextSize } from '@shared/domain'
 import type { AppState } from '@shared/ipc'
 import { useSpadeStore } from '../store/hooks'
 import { Dialog } from '../ui/Dialog'
@@ -13,18 +13,31 @@ const EXPANSION_LABELS: Array<[keyof ConversationExpansionPreferences, string]> 
   ['read', 'File reads']
 ]
 
-// App-wide settings: conversation expansion defaults (plan §7.1) and the Paseo daemon address.
+const TEXT_SIZE_LABELS: Array<[ConversationTextSize, string]> = [
+  ['small', 'Small'],
+  ['medium', 'Medium'],
+  ['large', 'Large'],
+  ['x-large', 'Extra large']
+]
+
+// App-wide settings: conversation expansion defaults (plan §7.1), conversation text size, and the Paseo daemon
+// address.
 export function SettingsDialog({ app, onDone }: { app: AppState; onDone(): void }): React.JSX.Element {
   const store = useSpadeStore()
   const formId = useId()
   const [expansion, setExpansion] = useState(app.settings.conversationExpansion)
+  const [textSize, setTextSize] = useState(app.settings.conversationTextSize)
   const [paseoUrl, setPaseoUrl] = useState(app.settings.paseoUrl ?? '')
   const [busy, setBusy] = useState(false)
 
   const save = async (): Promise<void> => {
     setBusy(true)
     const url = paseoUrl.trim()
-    const saved = await store.updateSettings({ conversationExpansion: expansion, paseoUrl: url === '' ? null : url })
+    const saved = await store.updateSettings({
+      conversationExpansion: expansion,
+      conversationTextSize: textSize,
+      paseoUrl: url === '' ? null : url
+    })
     setBusy(false)
     if (saved) onDone()
   }
@@ -65,6 +78,16 @@ export function SettingsDialog({ app, onDone }: { app: AppState; onDone(): void 
                 checked={expansion[key]}
                 onChange={(event) => setExpansion((current) => ({ ...current, [key]: event.target.checked }))}
               />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="settings-group settings-group--choices">
+          <legend>Conversation text size</legend>
+          <p className="settings-group__hint">Text in every agent conversation. The canvas and node chrome keep their size.</p>
+          {TEXT_SIZE_LABELS.map(([size, label]) => (
+            <label key={size} className="cr-choice cr-choice--tile">
+              <input type="radio" name={`${formId}-text-size`} checked={textSize === size} onChange={() => setTextSize(size)} />
               <span>{label}</span>
             </label>
           ))}

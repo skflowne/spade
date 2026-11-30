@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 import {
   applyPrototypeCommand,
   createInitialLedger,
@@ -33,7 +34,7 @@ type P3Window = Window & {
 
 async function launch(ledgerPath: string): Promise<ElectronApplication> {
   return electron.launch({
-    args: [entry],
+    args: [...TEST_WINDOW_ARGS, entry],
     env: {
       ...process.env,
       SPADE_P3_LEDGER_PATH: ledgerPath,

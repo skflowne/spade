@@ -1,6 +1,7 @@
 // The single boundary between SPADE and Paseo. The confined internal DaemonClient import is allowed
 // only in this directory: the public facade cannot share one connection across agents, timelines,
 // provider sub-agents, and event observations.
+import { randomUUID } from 'node:crypto'
 import {
   DaemonClient,
   DaemonConnectionError,
@@ -12,9 +13,11 @@ import {
   type AgentProviderInfo,
   type AgentTimelinePage,
   type AgentTimelineQuery,
+  type AgentUsage,
   type PaseoConnection,
   type PaseoConnectionState,
   type PermissionBehavior,
+  type PromptImage,
   type ProviderSubagentInfo
 } from '../../shared/agents'
 import { normalizeTimeline, type PaseoTimelineRow } from './normalizeTimeline'
@@ -22,6 +25,7 @@ import {
   PARENT_AGENT_ID_LABEL,
   toAgentSnapshot,
   toProviderInfo,
+  toAgentUsage,
   toSubagentInfo,
   type PaseoAgentSnapshot
 } from './snapshots'
@@ -41,6 +45,8 @@ type DriverMethod =
   | 'sendAgentMessage'
   | 'cancelAgent'
   | 'setAgentMode'
+  | 'setAgentModel'
+  | 'setAgentThinkingOption'
   | 'archiveAgent'
   | 'respondToPermission'
   | 'fetchAgentTimeline'
@@ -64,7 +70,11 @@ export type SpawnAgentInput = {
   provider: string
   model?: string
   mode?: string
+  thinking?: string
   prompt: string
+  images?: readonly PromptImage[]
+  // Comes back as the initial user message's `clientMessageId`, as `sendPrompt`'s id does.
+  messageId?: string
   title?: string
   // Durable parent identity. Paseo then places the child in the parent's workspace and cwd.
   parentAgentId?: string
@@ -72,7 +82,7 @@ export type SpawnAgentInput = {
   background?: boolean
 }
 
-export type PaseoTimelinePage = Omit<AgentTimelinePage, 'nodeId'>
+export type PaseoTimelinePage = Omit<AgentTimelinePage, 'nodeId' | 'turns'>
 
 export type ProviderSubagentListing =
   | { observable: true; subagents: ProviderSubagentInfo[] }
@@ -87,6 +97,10 @@ export type PaseoAdapterEvent =
   | { type: 'agent-removed'; agentId: string }
   // Only for agents passed to `watchTimelines`. `reset` means earlier items and cursors are void.
   | { type: 'timeline'; agentId: string; reset: boolean }
+  // A completed turn, only for agents passed to `watchTimelines`. Paseo merges its usage into the agent's
+  // `lastUsage`; it does not always send an agent update after (an autonomous turn of an idle agent).
+  // `durationMs` is null unless this adapter saw the turn start.
+  | { type: 'turn-completed'; agentId: string; turnId: string | null; usage: AgentUsage | null; durationMs: number | null }
   | { type: 'permissions'; agentId: string }
   | { type: 'provider-subagents'; parentAgentId: string; subagentId: string }
   | { type: 'provider-subagent-timeline'; parentAgentId: string; subagentId: string }
@@ -103,6 +117,7 @@ export const PASEO_CLIENT_APP_VERSION = '0.17.0'
 const CLIENT_ID = 'spade-desktop'
 const LIST_PAGE_LIMIT = 200
 const DENY_MESSAGE = 'Denied in SPADE.'
+const OPEN_TURN_LIMIT = 1_000
 const OBSERVED_EVENTS = [
   'agent_permission_request',
   'agent_permission_resolved',
@@ -140,6 +155,8 @@ export class PaseoAdapter {
   private requestedTimelineIds: string[] = []
   private timelineQueue: Promise<void> = Promise.resolve()
   private readonly seenAgentIds = new Set<string>()
+  // When each running turn started, by agent and turn; bounded, oldest first.
+  private readonly turnStarts = new Map<string, number>()
   private requestedUrl: string | null = null
   private reconnecting: Promise<void> = Promise.resolve()
 
@@ -189,7 +206,24 @@ export class PaseoAdapter {
         this.emit({ type: 'agent-updated', agentId: agent.id, agent, created })
       }),
       driver.on('agent_stream', ({ payload }) => {
-        if (payload.event.type === 'timeline') this.emit({ type: 'timeline', agentId: payload.agentId, reset: false })
+        const { agentId, event } = payload
+        if (event.type === 'timeline') this.emit({ type: 'timeline', agentId, reset: false })
+        else if (event.type === 'turn_started' && event.turnId) {
+          const startedAt = Date.parse(payload.timestamp)
+          if (Number.isFinite(startedAt)) this.turnStarts.set(turnKey(agentId, event.turnId), startedAt)
+          // A turn whose end never arrives (the agent was removed) must not be kept forever.
+          if (this.turnStarts.size > OPEN_TURN_LIMIT) this.turnStarts.delete(this.turnStarts.keys().next().value!)
+        } else if (event.type === 'turn_failed' || event.type === 'turn_canceled') {
+          if (event.turnId) this.turnStarts.delete(turnKey(agentId, event.turnId))
+        } else if (event.type === 'turn_completed') {
+          const turnId = event.turnId || null
+          const startedAt = turnId === null ? undefined : this.turnStarts.get(turnKey(agentId, turnId))
+          if (turnId !== null) this.turnStarts.delete(turnKey(agentId, turnId))
+          const completedAt = Date.parse(payload.timestamp)
+          const durationMs = startedAt !== undefined && completedAt >= startedAt ? completedAt - startedAt : null
+          // Paseo's `usage_updated` never reaches clients as a stream event: it arrives as an agent update.
+          this.emit({ type: 'turn-completed', agentId, turnId, usage: toAgentUsage(event.usage), durationMs })
+        }
       }),
       driver.on('agent.timeline.replacement', ({ payload }) => {
         this.emit({ type: 'timeline', agentId: payload.agentId, reset: true })
@@ -232,6 +266,7 @@ export class PaseoAdapter {
     this.observations = []
     this.timeline = { ids: [], observation: null }
     this.seenAgentIds.clear()
+    this.turnStarts.clear()
     this.finishStart()
     await Promise.allSettled(observations.map((observation) => observation.release()))
     await driver.close()
@@ -308,9 +343,12 @@ export class PaseoAdapter {
         cwd: input.cwd,
         ...(input.model ? { model: input.model } : {}),
         ...(input.mode ? { modeId: input.mode } : {}),
+        ...(input.thinking ? { thinkingOptionId: input.thinking } : {}),
         ...(input.title ? { title: input.title } : {})
       },
       cwd: input.cwd,
+      ...(input.images && input.images.length > 0 ? { images: input.images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+      ...(input.messageId ? { clientMessageId: input.messageId } : {}),
       ...(input.parentAgentId ? { callerAgentId: input.parentAgentId } : {}),
       ...(input.background !== undefined ? { background: input.background } : {}),
       initialPrompt: input.prompt
@@ -344,8 +382,15 @@ export class PaseoAdapter {
     return [...children.values()]
   }
 
-  async sendPrompt(agentId: string, text: string): Promise<void> {
-    await this.requireDriver().sendAgentMessage(agentId, text)
+  // Resolves with the message id, which comes back as the user message's `clientMessageId`. Paseo's timeline
+  // keeps only the text: the images reach the provider but are not echoed.
+  async sendPrompt(agentId: string, text: string, images: readonly PromptImage[] = []): Promise<string> {
+    const messageId = randomUUID()
+    await this.requireDriver().sendAgentMessage(agentId, text, {
+      messageId,
+      ...(images.length > 0 ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {})
+    })
+    return messageId
   }
 
   async interrupt(agentId: string): Promise<void> {
@@ -355,6 +400,16 @@ export class PaseoAdapter {
   // Mode ids are the provider's own, as `listProviders` reports them.
   async setAgentMode(agentId: string, modeId: string): Promise<void> {
     await this.requireDriver().setAgentMode(agentId, modeId)
+  }
+
+  // Model and thinking ids are the provider's, as `listProviders` reports them. Paseo reports the result
+  // through the agent's next update.
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    await this.requireDriver().setAgentModel(agentId, modelId)
+  }
+
+  async setAgentThinkingOption(agentId: string, thinkingOptionId: string): Promise<void> {
+    await this.requireDriver().setAgentThinkingOption(agentId, thinkingOptionId)
   }
 
   // Returns Paseo's archival timestamp.
@@ -519,7 +574,11 @@ export class PaseoAdapter {
   }
 }
 
-type TimelineEntry = { item: unknown; timestamp: string; seqStart: number; seqEnd?: number }
+type TimelineEntry = { item: unknown; timestamp: string; seqStart: number; seqEnd?: number; turnId?: string }
+
+function turnKey(agentId: string, turnId: string): string {
+  return `${agentId}\u0000${turnId}`
+}
 
 // Keeps the newest `limit` rows; the daemon's projection can return a few more than asked.
 function toTimelinePage(

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { nodeFileOperations } from '../persistence'
 import type { ControlDiscovery } from './protocol'
 
 // Readers never see a half-written file: content goes to a private temporary file that replaces the target.
+// The replace retries while a reader briefly holds the target open on Windows, as the stores' writes do.
 // `mode` is applied at creation; Windows ignores it and relies on the per-user data directory's ACL.
 export async function writeFileAtomic(path: string, content: string, mode: number): Promise<void> {
   const directory = dirname(path)
@@ -11,7 +13,7 @@ export async function writeFileAtomic(path: string, content: string, mode: numbe
   const temporary = join(directory, `.${basename(path)}.${randomUUID()}.tmp`)
   try {
     await writeFile(temporary, content, { encoding: 'utf8', mode, flag: 'wx' })
-    await rename(temporary, path)
+    await nodeFileOperations.rename(temporary, path)
   } catch (error) {
     await rm(temporary, { force: true })
     throw error

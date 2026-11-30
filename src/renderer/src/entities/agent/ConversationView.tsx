@@ -1,11 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import type { ConversationItem } from '@shared/agents'
-import { ConversationItemView } from './ConversationItems'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { AgentTurn, ConversationItem } from '@shared/agents'
+import { ConversationItemView, TurnFooter } from './ConversationItems'
+import { conversationRows } from './conversationRows'
 import { conversationState } from './conversationState'
+import { icons } from '../../ui/icons'
 
 type ConversationViewProps = {
   nodeId: string
   items: readonly ConversationItem[]
+  // Recorded turns by turn id.
+  turns: Readonly<Record<string, AgentTurn>>
+  // The agent is working, so its newest turn may not be finished.
+  running: boolean
   hasOlder: boolean
   loadingOlder: boolean
   onLoadOlder(): Promise<'prepended' | 'unchanged'>
@@ -17,14 +23,28 @@ type ConversationViewProps = {
 const STICK_THRESHOLD = 32
 
 // The scrolling item list. It follows new content while the user is at the bottom and never moves when
-// they scrolled up; loading older items keeps the visible content in place. Remounting (after a zoom or a
-// collapse) returns to the position the user left.
-export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoadOlder, empty }: ConversationViewProps): React.JSX.Element {
+// they scrolled up, where a button leads back to the newest message; loading older items keeps the visible
+// content in place. Remounting (after a zoom or a collapse) returns to the position the user left.
+export function ConversationView({
+  nodeId,
+  items,
+  turns,
+  running,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
+  empty
+}: ConversationViewProps): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const remembered = conversationState(nodeId)
+  const rows = useMemo(() => conversationRows(items, { turns, running, hasOlder }), [items, turns, running, hasOlder])
   const restoreScroll = useRef(remembered.scroll)
   const stuck = useRef(remembered.scroll?.atBottom ?? true)
+  // The newest item when the user scrolled away from the bottom; null while the view follows.
+  const [leftAt, setLeftAt] = useState<{ lastId: string | undefined } | null>(() =>
+    stuck.current ? null : { lastId: items.at(-1)?.id }
+  )
   // Where following last put the view. Its scroll event may arrive after the content grew again, so an
   // event at or below this position is not the user scrolling away.
   const followedTo = useRef(0)
@@ -65,6 +85,11 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
     if (!element || !inner) return
     const observer = new ResizeObserver(() => {
       if (stuck.current) follow(element)
+      // Content that shrank (a pane collapsed) can leave the view at the bottom without a scroll event.
+      else if (element.scrollHeight - element.scrollTop - element.clientHeight <= STICK_THRESHOLD) {
+        stuck.current = true
+        setLeftAt(null)
+      }
     })
     observer.observe(inner)
     // The visible area shrinks too, e.g. when a permission request appears above the composer.
@@ -72,6 +97,14 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
     return () => observer.disconnect()
   }, [])
 
+  const toLatest = (): void => {
+    const element = scroller.current
+    if (!element) return
+    stuck.current = true
+    follow(element)
+    remembered.scroll = { top: element.scrollTop, atBottom: true }
+    setLeftAt(null)
+  }
 
   const loadOlder = async (): Promise<void> => {
     const element = scroller.current
@@ -82,27 +115,59 @@ export function ConversationView({ nodeId, items, hasOlder, loadingOlder, onLoad
   }
 
   return (
-    <div
-      ref={scroller}
-      className="agent-conversation"
-      role="log"
-      aria-label="Conversation"
-      data-testid="agent-conversation"
-      onScroll={(event) => {
-        const element = event.currentTarget
-        if (stuck.current && element.scrollTop >= followedTo.current - 1) return
-        stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight <= STICK_THRESHOLD
-        remembered.scroll = { top: element.scrollTop, atBottom: stuck.current }
-      }}
-    >
-      <div ref={content} className="agent-conversation__content">
-        {hasOlder ? (
-          <button type="button" className="cr-button cr-button--ghost agent-conversation__older" disabled={loadingOlder} onClick={() => void loadOlder()}>
-            {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-          </button>
-        ) : null}
-        {items.length === 0 ? empty : items.map((item) => <ConversationItemView key={item.id} item={item} />)}
+    <div className="agent-conversation-frame">
+      <div
+        ref={scroller}
+        className="agent-conversation"
+        role="log"
+        aria-label="Conversation"
+        data-testid="agent-conversation"
+        onScroll={(event) => {
+          const element = event.currentTarget
+          if (stuck.current && element.scrollTop >= followedTo.current - 1) return
+          stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight <= STICK_THRESHOLD
+          remembered.scroll = { top: element.scrollTop, atBottom: stuck.current }
+          if (stuck.current) setLeftAt(null)
+          else if (leftAt === null) setLeftAt({ lastId: items.at(-1)?.id })
+        }}
+      >
+        <div ref={content} className="agent-conversation__content">
+          {hasOlder ? (
+            <button type="button" className="cr-button cr-button--ghost agent-conversation__older" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+            </button>
+          ) : null}
+          {items.length === 0
+            ? empty
+            : rows.map((row) =>
+                row.kind === 'item' ? (
+                  <ConversationItemView key={row.item.id} item={row.item} />
+                ) : row.kind === 'turn' ? (
+                  <TurnFooter key={row.id} turn={row.turn} />
+                ) : (
+                  <div key={row.id} className="agent-steps" role="group" aria-label="Agent steps">
+                    {row.items.map((item) => (
+                      <ConversationItemView key={item.id} item={item} />
+                    ))}
+                  </div>
+                )
+              )}
+          {/* The node's status says the agent is working; this says it where the answer will appear. */}
+          {running && items.length > 0 ? (
+            <div className="agent-working" data-testid="agent-working" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+          ) : null}
+        </div>
       </div>
+      {leftAt ? (
+        <button type="button" className="agent-conversation__latest" onClick={toLatest}>
+          <icons.latest aria-hidden="true" />
+          {items.at(-1)?.id === leftAt.lastId ? 'Latest' : 'New messages'}
+        </button>
+      ) : null}
     </div>
   )
 }

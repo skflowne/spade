@@ -1,12 +1,14 @@
-import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ConversationImage, ConversationItem, ToolCallKind, ToolCallStatus } from '@shared/agents'
 import { pathArtifact } from '@shared/artifacts'
-import { ArtifactChip, ArtifactText, CodeBlock, RichImage } from '../../rich'
+import { ArtifactChip, ArtifactText, CodeBlock, RichImage, type ShownImage } from '../../rich'
 import { StatusBadge } from '../../ui/StatusBadge'
 import type { NodeStatusTone } from '../types'
 import { useArtifacts } from './ArtifactLayer'
 import { AssistantMessage } from './AssistantMessage'
 import { useConversation } from './ConversationContext'
+import type { TurnSummary } from './conversationRows'
+import { toolCallFacts, turnFacts, type CostFact } from './costFacts'
 import { paneKindOf, type PaneKind } from './expansion'
 import { icons } from '../../ui/icons'
 
@@ -23,11 +25,13 @@ export const ConversationItemView = memo(function ConversationItemView({ item }:
           data-item-kind={item.kind}
           aria-label={item.sender ? `Message from ${item.sender.title ?? item.sender.agentId}` : 'Your message'}
         >
-          <p className="agent-message__author">{item.sender ? `From ${item.sender.title ?? item.sender.agentId}` : 'You'}</p>
-          <BoundedText className="agent-message__text">
-            <LinkedText text={item.text} />
-          </BoundedText>
-          <ItemImages images={item.images} />
+          {item.sender ? <p className="agent-message__author">From {item.sender.title ?? item.sender.agentId}</p> : null}
+          {item.text.trim() ? (
+            <BoundedText className="agent-message__text">
+              <LinkedText text={item.text} />
+            </BoundedText>
+          ) : null}
+          <ItemImages images={item.images} label={item.sender ? 'Image from the agent' : 'Image you sent'} />
         </article>
       )
     case 'assistant-message':
@@ -84,7 +88,7 @@ function firstLine(text: string): string {
 }
 
 // An expandable pane. Its initial state follows the expansion preference for its kind; toggling it never
-// changes the preference.
+// changes the preference. Without a summary, `extra` takes the header's width.
 function Pane({
   kind,
   label,
@@ -97,8 +101,8 @@ function Pane({
 }: {
   kind: PaneKind
   label: string
-  summary: ReactNode
-  status?: ReactNode
+  summary: ReactNode | null
+  status?: ToolCallStatus
   extra?: ReactNode
   itemKind: ConversationItem['kind']
   toolKind?: ToolCallKind
@@ -114,12 +118,13 @@ function Pane({
       data-item-kind={itemKind}
       data-pane-kind={kind}
       data-tool-kind={toolKind}
+      data-status={status}
       data-testid="conversation-pane"
     >
       <div className="agent-pane__header">
         <button
           type="button"
-          className="agent-pane__toggle"
+          className={summary === null ? 'agent-pane__toggle agent-pane__toggle--label' : 'agent-pane__toggle'}
           aria-expanded={expanded}
           aria-controls={bodyId}
           onClick={() => setToggled(!expanded)}
@@ -128,10 +133,11 @@ function Pane({
             {expanded ? <icons.expanded /> : <icons.collapsed />}
           </span>
           <span className="agent-pane__label">{label}</span>
-          <span className="agent-pane__summary">{summary}</span>
+          {summary === null ? null : <span className="agent-pane__summary">{summary}</span>}
         </button>
         {extra}
-        {status}
+        {/* A finished call says nothing: only what still runs, failed, or was canceled is flagged. */}
+        {status && status !== 'completed' ? <StatusBadge status={{ label: status, tone: TOOL_STATUS_TONE[status] }} /> : null}
       </div>
       {expanded ? (
         <div id={bodyId} className="agent-pane__body">
@@ -169,9 +175,19 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
     <>
       {call.path ? (
         <span className="agent-pane__path">
-          <ArtifactChip artifact={pathArtifact(call.path)} text={call.path} onArtifact={onArtifact} />
+          <ArtifactChip
+            artifact={pathArtifact(call.path)}
+            // Clipped at its start when the row is too narrow (agent.css): <bdi> keeps the path in its own order.
+            text={
+              <span className="agent-pane__clip">
+                <bdi>{call.path}</bdi>
+              </span>
+            }
+            onArtifact={onArtifact}
+          />
         </span>
       ) : null}
+      <FactList className="agent-pane__facts" label="Tool call details" facts={toolCallFacts(call)} />
       {linkedSubagent ? (
         <button
           type="button"
@@ -191,8 +207,9 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
     <Pane
       kind={kind}
       label={TOOL_LABELS[call.toolKind]}
-      summary={<span className="mono">{call.toolKind === 'other' ? `${call.name} ${call.summary}` : call.summary || call.name}</span>}
-      status={<StatusBadge status={{ label: call.status, tone: TOOL_STATUS_TONE[call.status] }} />}
+      // The path chip says what the summary would.
+      summary={call.path ? null : <span className="mono">{call.summary || call.name}</span>}
+      status={call.status}
       extra={extra}
       itemKind="tool-call"
       toolKind={call.toolKind}
@@ -206,18 +223,26 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
   const sections: ReactNode[] = []
   switch (call.toolKind) {
     case 'shell':
+      // One terminal: the command, then what it printed.
       sections.push(
-        <Output key="command" label="Command" text={call.input ?? call.summary} prefix="$ " />,
-        call.output ? <Output key="output" label="Output" text={call.output} /> : null
+        <div key="terminal" className="agent-tool__terminal">
+          <pre className="agent-tool__command" aria-label="Command">
+            <span className="agent-tool__prompt" aria-hidden="true">
+              ${' '}
+            </span>
+            <LinkedText text={call.input ?? call.summary} />
+          </pre>
+          {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} /> : null}
+        </div>
       )
       break
     case 'read':
-      sections.push(call.output ? <Output key="content" label="Content" text={call.output} /> : null)
+      sections.push(call.output ? <Output key="content" label="Content" text={call.output} lines={call.size?.lines} /> : null)
       break
     case 'edit':
       sections.push(
         call.diff ? (
-          <BoundedText key="diff" className="agent-diff">
+          <BoundedText key="diff" className="agent-diff" lines={call.size?.lines}>
             <CodeBlock text={call.diff} language="diff" title={call.path} />
           </BoundedText>
         ) : (
@@ -226,7 +251,7 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
       )
       break
     default:
-      sections.push(<InputOutput key="io" call={call} />)
+      sections.push(call.input || call.output ? <InputOutput key="io" call={call} /> : null)
   }
   return (
     <>
@@ -244,44 +269,82 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
   )
 }
 
+// What went in and what came out; told apart by a caption only when both are there.
 function InputOutput({ call }: { call: ToolCall }): React.JSX.Element {
+  const both = Boolean(call.input && call.output)
   return (
     <>
-      {call.input ? <Output label="Input" text={call.input} /> : null}
-      {call.output ? <Output label="Output" text={call.output} /> : null}
+      {call.input ? <Output label="Input" text={call.input} captioned={both} /> : null}
+      {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} captioned={both} /> : null}
     </>
   )
 }
 
-function Output({ label, text, prefix = '' }: { label: string; text: string; prefix?: string }): React.JSX.Element {
+function Output({ label, text, lines, captioned = false }: { label: string; text: string; lines?: number; captioned?: boolean }): React.JSX.Element {
   return (
-    <div className="agent-tool__section">
-      <p className="agent-item__label">{label}</p>
-      <BoundedText className="agent-tool__output">
-        {prefix}
+    <div className="agent-tool__section" role="group" aria-label={label}>
+      {captioned ? (
+        <p className="agent-tool__caption" aria-hidden="true">
+          {label}
+        </p>
+      ) : null}
+      <BoundedText className="agent-tool__output" lines={lines}>
         <LinkedText text={text} />
       </BoundedText>
     </div>
   )
 }
 
+// The finished turn's totals, under its last item.
+export function TurnFooter({ turn }: { turn: TurnSummary }): React.JSX.Element {
+  return (
+    <div className="agent-turn" data-testid="agent-turn" data-turn-id={turn.turnId}>
+      <FactList className="agent-turn__facts" label="Turn totals" facts={turnFacts(turn)} />
+    </div>
+  )
+}
+
+// Compact facts for sight, exact on hover; assistive technology reads the exact details instead.
+function FactList({ className, label, facts }: { className: string; label: string; facts: CostFact[] }): React.JSX.Element | null {
+  if (facts.length === 0) return null
+  const details = facts.map(({ detail }) => detail)
+  return (
+    <span className={`${className} mono`} role="group" aria-label={label} title={details.join('\n')}>
+      <span className="agent-facts__values" aria-hidden="true">
+        {facts.map((fact, index) => (
+          <span key={index} className={fact.tone ? `agent-fact agent-fact--${fact.tone}` : 'agent-fact'}>
+            {fact.text}
+          </span>
+        ))}
+      </span>
+      <span className="agent-facts__details">{details.join('. ')}</span>
+    </span>
+  )
+}
+
 const BOUNDED_HEIGHT = 240
 
-// Long content is clipped to a sensible height until the user asks for more; then it scrolls.
-function BoundedText({ className, children }: { className: string; children: ReactNode }): React.JSX.Element {
+// Long content is clipped to a sensible height until the user asks for more; then it scrolls. `lines` is
+// the whole text's line count when the shown text may be truncated.
+function BoundedText({ className, lines, children }: { className: string; lines?: number; children: ReactNode }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
+  const [hiddenLines, setHiddenLines] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
-    const measure = (): void => setOverflowing(element.scrollHeight > BOUNDED_HEIGHT + 8)
+    const measure = (): void => {
+      const over = element.scrollHeight > BOUNDED_HEIGHT + 8
+      setOverflowing(over)
+      if (over && !expanded) setHiddenLines(linesBelowEdge(element, lines))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     for (const child of Array.from(element.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [children])
+  }, [children, expanded, lines])
   const clipped = overflowing && !expanded
   return (
     <div className={`agent-bounded ${expanded ? 'agent-bounded--expanded' : ''} ${clipped ? 'agent-bounded--clipped' : ''}`}>
@@ -290,42 +353,90 @@ function BoundedText({ className, children }: { className: string; children: Rea
       </div>
       {overflowing ? (
         <button type="button" className="agent-bounded__toggle" onClick={() => setExpanded(!expanded)}>
-          {expanded ? 'Show less' : 'Show more'}
+          {expanded
+            ? 'Show less'
+            : hiddenLines === null
+              ? 'Show more'
+              : `Show ${hiddenLines.toLocaleString('en-US')} more ${hiddenLines === 1 ? 'line' : 'lines'}`}
         </button>
       ) : null}
     </div>
   )
 }
 
-export function ItemImages({ images }: { images: readonly ConversationImage[] }): React.JSX.Element | null {
-  const { onArtifact, resolveImage, openInlineImage } = useArtifacts()
-  if (images.length === 0) return null
+// How many of the text's lines start below the clipped element's bottom edge; null when that cannot be told
+// (the text wraps one long line, or is not split into lines by newlines). Line ends are found by binary
+// search, since every line ends lower than the one before it.
+function linesBelowEdge(element: HTMLElement, total: number | undefined): number | null {
+  const edge = element.getBoundingClientRect().bottom
+  const breaks: Array<[Text, number]> = []
+  let endsWithBreak = false
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const text = node.data
+    for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) breaks.push([node, index])
+    if (text.length > 0) endsWithBreak = text.endsWith('\n')
+  }
+  const range = document.createRange()
+  const endsBelow = (index: number): boolean => {
+    const [node, offset] = breaks[index]
+    range.setStart(node, offset)
+    range.setEnd(node, offset + 1)
+    return range.getBoundingClientRect().bottom > edge
+  }
+  let low = 0
+  let high = breaks.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (endsBelow(middle)) high = middle
+    else low = middle + 1
+  }
+  // Line `low` (from 0) is the first to reach past the edge: it shows in part, and every later line is hidden.
+  const shown = low + 1
+  const hidden = (total ?? breaks.length + (endsWithBreak ? 0 : 1)) - shown
+  return hidden > 0 ? hidden : null
+}
+
+// The images of one item, as a row of tiles. A tile opens the image at full size, with the item's other images
+// one step away.
+export function ItemImages({
+  images,
+  label = 'Image from the agent'
+}: {
+  images: readonly ConversationImage[]
+  label?: string
+}): React.JSX.Element | null {
+  const { onArtifact, resolveImage, openImages } = useArtifacts()
+  const shown = useMemo<ShownImage[]>(
+    () =>
+      images.map((image, index) => {
+        const inline = /^data:/i.test(image.source)
+        return {
+          src: image.source,
+          // An inline image has no name of its own; one from a file is named by its path.
+          label: inline ? (images.length > 1 ? `${label} (${index + 1} of ${images.length})` : label) : image.source,
+          artifact: inline ? null : pathArtifact(image.source)
+        }
+      }),
+    [images, label]
+  )
+  if (shown.length === 0) return null
   return (
-    <div className="agent-images">
-      {images.map((image, index) =>
-        /^data:/i.test(image.source) ? (
-          <button
-            key={index}
-            type="button"
-            className="rich-image rich-image--interactive"
-            data-artifact-kind="image"
-            aria-label="Image from the agent"
-            onClick={(event) => openInlineImage(image.source, event.currentTarget)}
-          >
-            <img src={image.source} alt="" draggable={false} />
-          </button>
-        ) : (
-          <RichImage
-            key={index}
-            src={image.source}
-            alt=""
-            title={image.source}
-            artifact={pathArtifact(image.source)}
-            resolveImage={resolveImage}
-            onArtifact={onArtifact}
-          />
-        )
-      )}
+    <div className={shown.length === 1 ? 'agent-images agent-images--single' : 'agent-images'} role="group" aria-label={shown.length === 1 ? 'Image' : `${shown.length} images`}>
+      {shown.map((image, index) => (
+        <RichImage
+          key={index}
+          tile
+          src={image.src}
+          alt=""
+          title={image.artifact ? image.src : null}
+          name={image.artifact ? undefined : image.label}
+          artifact={image.artifact}
+          resolveImage={resolveImage}
+          onArtifact={onArtifact}
+          onImage={(_, anchor) => openImages(shown, index, anchor)}
+        />
+      ))}
     </div>
   )
 }

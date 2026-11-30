@@ -6,8 +6,8 @@ import './rich.css'
 
 type ArtifactChipProps = {
   artifact: Artifact
-  // The source text, shown as written (including any :line:col suffix).
-  text: string
+  // The source text, shown as written (including any :line:col suffix); an element when the host lays it out.
+  text: ReactNode
   onArtifact: ArtifactHandler
 }
 

@@ -9,6 +9,8 @@ import { forgetConversationState, noteTimelineChanged } from './conversationStat
 import { agentNodeHandles } from './nodeHandles'
 import { agentStatusOf } from './status'
 
+const DRAFT_STATUS = { label: 'Draft', tone: 'neutral', description: 'Not started yet: its first message starts it in Paseo.' } as const
+
 // The header badge, shown even while the node is collapsed, so an agent waiting for a permission is
 // visible from anywhere on the canvas, and so is anything its collapsed Paseo children wait on. It also toggles
 // the agents pane. Mounted for as long as the node is on the canvas, it looks after the node's remembered
@@ -40,8 +42,8 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
   )
 
   useEffect(() => {
-    agentNodeHandles.set(node.id, { runtime, notify: (message) => store.notify(message), getCanvas: actions.getCanvas })
-  }, [node.id, runtime, store, actions])
+    agentNodeHandles.set(node.id, { runtime, notify: (message) => store.notify(message) })
+  }, [node.id, runtime, store])
   useEffect(() => () => void agentNodeHandles.delete(node.id), [node.id])
 
   useEffect(() => {
@@ -49,6 +51,13 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
   }, [attention, setAttention])
   useEffect(() => () => setAttention(false), [setAttention])
 
+  if (node.resourceRef === null) {
+    return (
+      <span className="agent-status" data-testid="agent-status">
+        <StatusBadge status={DRAFT_STATUS} />
+      </span>
+    )
+  }
   if (!runtime) return null
   const status = agentStatusOf(runtime)
   const permissions = runtime.pendingPermissions.length

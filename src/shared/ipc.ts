@@ -4,7 +4,8 @@ import type {
   AgentTimelinePage,
   AgentTimelineQuery,
   PaseoConnection,
-  PermissionBehavior
+  PermissionBehavior,
+  PromptInput
 } from './agents'
 import type { ImageSource } from './builtinEntities'
 import type { CanvasCommand, CanvasCommandResponse } from './commands'
@@ -86,6 +87,8 @@ export type SpadeHostBridge = {
     // Fires after every applied command, whoever issued it.
     onChanged(listener: (canvas: Canvas) => void): () => void
     execute(projectId: string, command: CanvasCommand): Promise<CanvasCommandResponse>
+    // Reports every node whose side drawer is open, so placement keeps new nodes clear of them.
+    setOpenDrawers(nodeIds: string[]): Promise<Result>
   }
   agents: {
     listProviders(): Promise<Result<{ providers: AgentProviderInfo[] }>>
@@ -94,7 +97,10 @@ export type SpadeHostBridge = {
     getTimeline(nodeId: string, query?: AgentTimelineQuery): Promise<Result<{ page: AgentTimelinePage }>>
     // Fires when a node's timeline has new or changed items; the listener re-reads the newest page.
     onTimelineChanged(listener: (event: { nodeId: string }) => void): () => void
-    prompt(nodeId: string, input: { text: string; contextNodeIds?: string[] }): Promise<Result>
+    // Text may be empty when the prompt carries images. Resolves with the id the message was sent with.
+    prompt(nodeId: string, input: PromptInput): Promise<Result<{ messageId: string }>>
+    // A draft agent's first message: starts its agent in Paseo with the settings in the node's config.
+    start(nodeId: string, input: PromptInput): Promise<Result<{ messageId: string }>>
     interrupt(nodeId: string): Promise<Result>
     respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     // Opens a provider-native sub-agent as a delegated child node of its parent agent node.
@@ -102,9 +108,14 @@ export type SpadeHostBridge = {
     // Agent-keyed, so they work on a collapsed Paseo child from its owner's list.
     respondToAgentPermission(agentId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     setMode(agentId: string, modeId: string): Promise<Result>
+    // Model and thinking ids are the provider's, as `listProviders` reports them.
+    setModel(agentId: string, modelId: string): Promise<Result>
+    setThinking(agentId: string, thinkingOptionId: string): Promise<Result>
     // Expands a Paseo child into a delegated child node of `ownerNodeId`. Collapsing it back is the
     // `removeNode` canvas command on that node.
     expandChild(ownerNodeId: string, agentId: string): Promise<Result<{ nodeId: string }>>
+    // Archives the agent in Paseo, as closing its tab there does, and removes its node.
+    close(nodeId: string): Promise<Result>
     // Re-resolves the daemon URL, reconnects and reconciles; the new state also arrives through app state.
     refreshConnection(): Promise<Result<{ connection: PaseoConnection }>>
   }

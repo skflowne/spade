@@ -1,3 +1,4 @@
+import { arrangeRects, type Arrangement } from './arrange'
 import { AGENT_ENTITY } from './builtinEntities'
 import {
   CanvasCommandError,
@@ -18,7 +19,7 @@ import {
   type Workspace
 } from './domain'
 import type { EntityDefinition, EntityRegistry } from './entities'
-import { placeNode, reservedSize } from './layout'
+import { placeNode, presentedSize, reservedSize } from './layout'
 import { indexTree } from './tree'
 
 export type CanvasCommandContext = {
@@ -30,6 +31,8 @@ export type CanvasCommandContext = {
   entities: EntityRegistry
   // Id for the node a creation command creates; defaults to createId().
   nodeId?: string
+  // Nodes whose side drawer is open in the app window; placement keeps new nodes clear of those drawers.
+  openDrawers?: readonly string[]
 }
 
 export type CanvasCommandResult = { canvas: Canvas; outcome: CanvasCommandOutcome }
@@ -161,6 +164,8 @@ function applyChange(canvas: Canvas, command: CanvasCommand, context: CanvasComm
         nodeIds: [node.id]
       }
     }
+    case 'attachResource':
+      return attachResource(canvas, command, context)
     case 'updateNode':
       return updateNode(canvas, command.nodeId, command.patch, context)
     case 'collapseNode':
@@ -185,6 +190,16 @@ function applyChange(canvas: Canvas, command: CanvasCommand, context: CanvasComm
         command.branch ? 'Restored the branch' : 'Restored',
         context
       )
+    case 'collapseNodes':
+      return setFlags(canvas, command.nodeIds, 'collapsed', true, 'Collapsed', context)
+    case 'expandNodes':
+      return setFlags(canvas, command.nodeIds, 'collapsed', false, 'Expanded', context)
+    case 'archiveNodes':
+      return setFlags(canvas, command.nodeIds, 'archived', true, 'Archived', context)
+    case 'restoreNodes':
+      return setFlags(canvas, command.nodeIds, 'archived', false, 'Restored', context)
+    case 'arrangeNodes':
+      return arrangeNodes(canvas, command.nodeIds, command.arrangement, context)
     case 'removeNode':
       return removeNode(canvas, command.nodeId)
     case 'removeBranch': {
@@ -239,7 +254,11 @@ function createNode(
   const parentId = placement.kind === 'child' ? placement.parentId : null
   const position =
     seed.position ??
-    placeNode(canvas, context.entities, { parentId, size: reservedSize({ size: seed.size }, definition) })
+    placeNode(canvas, context.entities, {
+      parentId,
+      size: reservedSize({ size: seed.size }, definition),
+      openDrawers: context.openDrawers
+    })
   const title = seed.title ?? definition.displayName
 
   const node: CanvasNode = {
@@ -357,6 +376,36 @@ function reparent(canvas: Canvas, nodeId: string, newParentId: string | null, co
   }
 }
 
+function attachResource(
+  canvas: Canvas,
+  command: Extract<CanvasCommand, { type: 'attachResource' }>,
+  context: CanvasCommandContext
+): Change {
+  const node = requireNode(canvas, command.nodeId)
+  if (context.actor.kind === 'agent') {
+    throw new CanvasCommandError('invalid-command', 'Only SPADE attaches a resource to a node')
+  }
+  if (node.resourceRef !== null) {
+    throw new CanvasCommandError('invalid-command', `${quote(node)} already points at a resource`)
+  }
+  const definition = resolveDefinition(context.entities, node.entityType)
+  const workspaceId = node.workspaceId ?? command.workspaceId ?? null
+  if (workspaceId !== null) requireWorkspace(canvas, workspaceId)
+  const next: CanvasNode = {
+    ...node,
+    resourceRef: { ...command.resourceRef },
+    workspaceId,
+    ...(command.title === undefined ? {} : { title: command.title }),
+    ...(command.config === undefined ? {} : { config: parseConfig(definition, command.config), entityVersion: definition.version }),
+    updatedAt: context.now
+  }
+  return {
+    canvas: replaceNode(canvas, next),
+    summary: `Started ${quote(next)}`,
+    nodeIds: [node.id]
+  }
+}
+
 function updateNode(
   canvas: Canvas,
   nodeId: string,
@@ -412,10 +461,67 @@ function setFlag(
 ): Change {
   const node = requireNode(canvas, nodeId)
   const ids = wholeBranch ? indexTree(canvas).branchOf(node.id) : [node.id]
-  const changed = updateNodes(canvas, ids, context.now, (current) =>
-    current[flag] === value ? current : { ...current, [flag]: value }
-  )
+  const changed = flagNodes(canvas, ids, flag, value, context.now)
   return { canvas: changed, summary: `${verb} ${quote(node)}`, nodeIds: changedIds(canvas, changed) }
+}
+
+function setFlags(
+  canvas: Canvas,
+  nodeIds: readonly string[],
+  flag: NodeFlag,
+  value: boolean,
+  verb: string,
+  context: CanvasCommandContext
+): Change {
+  const ids = nodeIds.map((id) => requireNode(canvas, id).id)
+  const changed = flagNodes(canvas, ids, flag, value, context.now)
+  const affected = changedIds(canvas, changed)
+  return { canvas: changed, summary: `${verb} ${subjectOf(canvas, affected)}`, nodeIds: affected }
+}
+
+function flagNodes(canvas: Canvas, ids: readonly string[], flag: NodeFlag, value: boolean, now: string): Canvas {
+  return updateNodes(canvas, ids, now, (current) => (current[flag] === value ? current : { ...current, [flag]: value }))
+}
+
+const ARRANGED: Record<Arrangement, (subject: string) => string> = {
+  'align-left': (subject) => `Aligned ${subject} left`,
+  'align-horizontal-centers': (subject) => `Aligned the horizontal centers of ${subject}`,
+  'align-right': (subject) => `Aligned ${subject} right`,
+  'align-top': (subject) => `Aligned ${subject} to the top`,
+  'align-vertical-centers': (subject) => `Aligned the vertical centers of ${subject}`,
+  'align-bottom': (subject) => `Aligned ${subject} to the bottom`,
+  'distribute-horizontal': (subject) => `Distributed ${subject} horizontally`,
+  'distribute-vertical': (subject) => `Distributed ${subject} vertically`,
+  'tidy-grid': (subject) => `Tidied ${subject} into a grid`,
+  'tidy-column': (subject) => `Tidied ${subject} into a column`,
+  'same-size': (subject) => `Gave ${subject} the same size`
+}
+
+// Same size makes the nodes' expanded sizes alike; every other arrangement lines up the nodes as they are drawn.
+function arrangeNodes(
+  canvas: Canvas,
+  nodeIds: readonly string[],
+  arrangement: Arrangement,
+  context: CanvasCommandContext
+): Change {
+  const nodes = [...new Set(nodeIds)].map((id) => requireNode(canvas, id))
+  const sizeOf = arrangement === 'same-size' ? reservedSize : presentedSize
+  const before = nodes.map((node) => {
+    const definition = context.entities.has(node.entityType) ? context.entities.resolve(node.entityType) : null
+    return { id: node.id, ...node.position, ...sizeOf(node, definition) }
+  })
+  const original = new Map(before.map((rect) => [rect.id, rect]))
+  const arranged = new Map(arrangeRects(before, arrangement).map((rect) => [rect.id, rect]))
+  const changed = updateNodes(canvas, [...arranged.keys()], context.now, (node) => {
+    const from = original.get(node.id)!
+    const to = arranged.get(node.id)!
+    let next = node
+    if (to.x !== from.x || to.y !== from.y) next = { ...next, position: { x: to.x, y: to.y } }
+    if (to.width !== from.width || to.height !== from.height) next = { ...next, size: { width: to.width, height: to.height } }
+    return next
+  })
+  const affected = changedIds(canvas, changed)
+  return { canvas: changed, summary: ARRANGED[arrangement](subjectOf(canvas, affected)), nodeIds: affected }
 }
 
 // Children move up to the removed node's parent, except that ownership is direct: an agent's delegated
@@ -586,6 +692,11 @@ function clip(text: string): string {
 
 function quote(node: CanvasNode): string {
   return `"${clip(node.title)}"`
+}
+
+// One node by its title, several by their count.
+function subjectOf(canvas: Canvas, nodeIds: readonly string[]): string {
+  return nodeIds.length === 1 ? nameOf(canvas, nodeIds[0]) : `${nodeIds.length} nodes`
 }
 
 function nameOf(canvas: Canvas, nodeId: string): string {

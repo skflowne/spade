@@ -1,4 +1,4 @@
-export const DOMAIN_RECORD_VERSION = 3 as const
+export const DOMAIN_RECORD_VERSION = 4 as const
 
 export type DomainRecordVersion = typeof DOMAIN_RECORD_VERSION
 
@@ -126,16 +126,23 @@ export const DEFAULT_CONVERSATION_EXPANSION: ConversationExpansionPreferences = 
   read: false
 }
 
+// The conversation text size; the style tokens map each size to a scale.
+export const CONVERSATION_TEXT_SIZES = ['small', 'medium', 'large', 'x-large'] as const
+export type ConversationTextSize = (typeof CONVERSATION_TEXT_SIZES)[number]
+
 export type AgentDefaults = {
   provider: string
   model: string
   mode: string | null
+  // The model's thinking option; absent or null for the model's default.
+  thinking?: string | null
 }
 
 export type AppSettings = {
   // Last provider/model/mode chosen for a spawn; null until the first spawn.
   agentDefaults: AgentDefaults | null
   conversationExpansion: ConversationExpansionPreferences
+  conversationTextSize: ConversationTextSize
   // Null means the default local daemon URL.
   paseoUrl: string | null
 }
@@ -143,6 +150,7 @@ export type AppSettings = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentDefaults: null,
   conversationExpansion: DEFAULT_CONVERSATION_EXPANSION,
+  conversationTextSize: 'medium',
   paseoUrl: null
 }
 

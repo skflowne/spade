@@ -1,7 +1,7 @@
 // Relative shared imports: this module is also loaded by plain Playwright specs, which do not resolve `@shared`.
 import type { AgentRuntime } from '../../../shared/agents'
 import type { CanvasCommand, CanvasCommandResponse } from '../../../shared/commands'
-import type { AppSettings, Canvas } from '../../../shared/domain'
+import type { AppSettings, Canvas, Rect } from '../../../shared/domain'
 import type { AppState, Failure, Result, SpadeHostBridge } from '../../../shared/ipc'
 import { runTransitions } from '../entities/agent/children'
 import { shareCanvas, shareRecords } from './sharing'
@@ -22,7 +22,12 @@ export type Notice = {
 export const INFO_NOTICE_MS = 8_000
 
 // Renderer-only choices that last until the app quits. `openDrawers`: nodes whose side drawer is open.
-export type SessionPreferences = { minimap: boolean; openDrawers: ReadonlySet<string> }
+// `preFocusRects`: the rect each node had before its readable focus resized it, until the node is restored.
+export type SessionPreferences = {
+  minimap: boolean
+  openDrawers: ReadonlySet<string>
+  preFocusRects: ReadonlyMap<string, Rect>
+}
 
 export type StoreState = {
   app: AppState | null
@@ -48,7 +53,7 @@ export class SpadeStore {
     runtimes: new Map(),
     finishedAgents: new Set(),
     notices: [],
-    session: { minimap: true, openDrawers: new Set() }
+    session: { minimap: true, openDrawers: new Set(), preFocusRects: new Map() }
   }
   private readonly listeners = new Set<() => void>()
   private readonly loadingCanvases = new Set<string>()
@@ -78,6 +83,8 @@ export class SpadeStore {
       (app) => this.receiveAppState(app),
       (error: unknown) => this.update({ startupError: describe(error) })
     )
+    // A reloaded window starts with every drawer closed; the main process may still hold the previous set.
+    this.reportOpenDrawers()
     return () => unsubscribe.forEach((stop) => stop())
   }
 
@@ -193,6 +200,28 @@ export class SpadeStore {
     if (open) openDrawers.add(nodeId)
     else openDrawers.delete(nodeId)
     this.setSession({ openDrawers })
+    this.reportOpenDrawers()
+  }
+
+  // Keeps the first rect: focusing a node that is already focused still restores the rect it had before.
+  rememberPreFocusRect(nodeId: string, rect: Rect): void {
+    if (this.state.session.preFocusRects.has(nodeId)) return
+    this.setSession({ preFocusRects: new Map(this.state.session.preFocusRects).set(nodeId, { ...rect }) })
+  }
+
+  // Returns the node's rect from before its readable focus, and forgets it.
+  takePreFocusRect(nodeId: string): Rect | undefined {
+    const rect = this.state.session.preFocusRects.get(nodeId)
+    if (!rect) return undefined
+    const preFocusRects = new Map(this.state.session.preFocusRects)
+    preFocusRects.delete(nodeId)
+    this.setSession({ preFocusRects })
+    return rect
+  }
+
+  // Best effort: a lost report only lets placement put a node under a drawer, which the user can move.
+  private reportOpenDrawers(): void {
+    this.host.canvas.setOpenDrawers([...this.state.session.openDrawers]).catch(() => undefined)
   }
 
   // --- Internals ---

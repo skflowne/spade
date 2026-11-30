@@ -1,4 +1,4 @@
-import type { ConversationExpansionPreferences } from './domain'
+import type { CanvasNode } from './domain'
 import { EntityRegistry, type EntityDefinition } from './entities'
 
 export type NoteConfig = { body: string }
@@ -8,13 +8,12 @@ export type AgentConfig = {
   // Null when the node mirrors an agent SPADE did not spawn (a delegated sub-agent).
   model: string | null
   mode: string | null
-  // The initial prompt as the caller wrote it, without any SPADE-added context.
+  // The provider's thinking option id; null for the model's default.
+  thinking: string | null
+  // The initial prompt as the caller wrote it, without any SPADE-added context. Null on a draft, and on a node
+  // that mirrors an agent SPADE did not spawn.
   prompt: string | null
-  // This conversation's override of the global expansion preferences; absent keys follow the global value.
-  expansion?: Partial<ConversationExpansionPreferences>
 }
-
-const EXPANSION_KEYS = ['toolCall', 'diff', 'html', 'thinking', 'read'] as const
 
 export type ImageSource = { kind: 'path'; path: string } | { kind: 'asset'; assetId: string }
 export type ImageConfig = { source: ImageSource; caption?: string }
@@ -28,6 +27,11 @@ export const NOTE_ENTITY = 'note'
 export const AGENT_ENTITY = 'agent'
 export const IMAGE_ENTITY = 'image'
 export const WEB_PAGE_ENTITY = 'webpage'
+
+// A draft agent: a node the user is still setting up. Paseo has no agent for it until its first message starts one.
+export function isDraftAgent(node: Pick<CanvasNode, 'entityType' | 'resourceRef'>): boolean {
+  return node.entityType === AGENT_ENTITY && node.resourceRef === null
+}
 
 // Resource kinds under provider "paseo" for agent nodes.
 export const PASEO_AGENT_KIND = 'agent'
@@ -52,18 +56,6 @@ function optionalText(value: unknown, field: string): string | null {
   return text(value, field)
 }
 
-function optionalExpansion(value: unknown): Partial<ConversationExpansionPreferences> | undefined {
-  if (value === undefined || value === null) return undefined
-  const fields = record(value, 'Agent expansion')
-  const parsed: Partial<ConversationExpansionPreferences> = {}
-  for (const [key, flag] of Object.entries(fields)) {
-    if (!(EXPANSION_KEYS as readonly string[]).includes(key)) throw new Error(`expansion.${key} is not a conversation pane type`)
-    if (typeof flag !== 'boolean') throw new Error(`expansion.${key} must be a boolean`)
-    parsed[key as keyof ConversationExpansionPreferences] = flag
-  }
-  return Object.keys(parsed).length > 0 ? parsed : undefined
-}
-
 export const noteEntity: EntityDefinition<NoteConfig> = {
   type: NOTE_ENTITY,
   version: 1,
@@ -86,13 +78,12 @@ export const agentEntity: EntityDefinition<AgentConfig> = {
   collapsedSize: { width: 320, height: 96 },
   parseConfig(value) {
     const config = record(value, 'Agent')
-    const expansion = optionalExpansion(config.expansion)
     return {
       provider: text(config.provider, 'provider'),
       model: optionalText(config.model, 'model'),
       mode: optionalText(config.mode, 'mode'),
-      prompt: optionalText(config.prompt, 'prompt'),
-      ...(expansion === undefined ? {} : { expansion })
+      thinking: optionalText(config.thinking, 'thinking'),
+      prompt: optionalText(config.prompt, 'prompt')
     }
   },
   // The locator comes from the node's Paseo resourceRef.

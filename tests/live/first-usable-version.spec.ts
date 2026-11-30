@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 import type { AgentRuntime, ConversationItem } from '../../src/shared/agents'
 import type { Canvas, CanvasNode } from '../../src/shared/domain'
 import type { SpadeHostBridge } from '../../src/shared/ipc'
@@ -14,11 +15,13 @@ import { indexTree } from '../../src/shared/tree'
 import { png } from '../e2e/agent-harness'
 import {
   canvasNode,
-  createNoteFromToolbar,
+  canvasSidebar,
+  createNoteFromCanvasMenu,
   fitAll,
   nodeBody,
   nodeHeader,
   nodeMenu,
+  openNewNodeDialog,
   pickNext,
   projectButton,
   readCanvas,
@@ -89,7 +92,7 @@ async function launchLive(userData: string): Promise<Spade> {
   const dropped = new Set(['SPADE_DISABLE_PASEO', 'PASEO_AGENT_ID', 'PASEO_WORKSPACE_ID', 'PASEO_AGENT_CWD'])
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !dropped.has(key)) env[key] = value
-  const app = await electron.launch({ args: [resolve('.'), `--user-data-dir=${userData}`], env })
+  const app = await electron.launch({ args: [...TEST_WINDOW_ARGS, resolve('.'), `--user-data-dir=${userData}`], env })
   app.process().stdout?.on('data', (chunk: Buffer) => mainLog.push(chunk.toString()))
   app.process().stderr?.on('data', (chunk: Buffer) => mainLog.push(chunk.toString()))
   const page = await app.firstWindow()
@@ -239,7 +242,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await empty.getByRole('button', { name: 'Open project…' }).click()
   await expect(projectButton(page, basename(quietRoot))).toHaveAttribute('aria-current', 'page')
   const quietProjectId = (await state(page)).selectedProjectId!
-  await createNoteFromToolbar(page, { title: 'Quiet note', body: 'Only in the quiet project' })
+  await createNoteFromCanvasMenu(page, { title: 'Quiet note', body: 'Only in the quiet project' })
 
   await pickNext(app, agentRoot)
   await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Open project…' }).click()
@@ -266,9 +269,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
     secureUrl,
     pageUrl
   ].join('\n')
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-  const form = page.getByRole('dialog', { name: 'New agent' })
+  const form = await openNewNodeDialog(page, 'Agent')
   await expect(form.getByLabel('Provider', { exact: true })).toBeEnabled({ timeout: 60_000 })
   await form.getByLabel('Provider', { exact: true }).selectOption('claude')
   await form.getByLabel('Model', { exact: true }).selectOption(MODEL)
@@ -342,13 +343,13 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await page.screenshot({ path: join(SHOTS, '01-agent-tree.png') })
 
   // The Activity panel names the agent as the author of its changes.
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Activity' }).click()
+  await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
   const activity = page.getByTestId('activity-entry').and(page.locator('[data-actor="agent"]'))
   await expect(activity.first()).toBeVisible()
   expect(await activity.count()).toBeGreaterThanOrEqual(4)
   for (const name of await activity.locator('.activity-entry__name').allInnerTexts()) expect(name.trim()).toBe(AGENT_TITLE)
   await page.screenshot({ path: join(SHOTS, '04-activity-panel.png') })
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Activity' }).click()
+  await canvasSidebar(page).getByRole('button', { name: 'Activity' }).click()
 
   // B5: the final answer's path, image, and links are actionable chips.
   body = await showNode(page, AGENT_TITLE)
@@ -467,14 +468,11 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await page.screenshot({ path: join(SHOTS, '07-after-relaunch.png') })
 
   // A follow-up from the composer with one attached context node the agent has not seen.
-  await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-  await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Note' }).click()
-  const noteForm = page.getByRole('dialog', { name: 'New note' })
+  await nodeMenu(page, AGENT_TITLE, 'Spawn connected…')
+  const noteForm = page.getByRole('dialog', { name: `Spawn from ${AGENT_TITLE}` })
+  await noteForm.getByRole('radio', { name: 'Note', exact: true }).check()
   await noteForm.getByLabel('Title', { exact: true }).fill('Codeword')
   await noteForm.getByLabel('Text', { exact: true }).fill(`The codeword is ${codeword}.`)
-  await noteForm.getByRole('radio', { name: 'Pick a tree or node' }).check()
-  await noteForm.getByRole('treeitem', { name: AGENT_TITLE, exact: true }).click()
-  await noteForm.getByRole('radio', { name: 'Attach to this node' }).check()
   await noteForm.getByRole('button', { name: 'Create' }).click()
   await expect(noteForm).toBeHidden()
 

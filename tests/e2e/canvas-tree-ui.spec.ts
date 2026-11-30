@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { indexTree } from '../../src/shared/tree'
-import { installAgentScript, setProviders } from './agent-harness'
 import {
   bodyRenders,
   canvasNode,
+  canvasSidebar,
   countBodyRenders,
-  createNoteFromToolbar,
+  createNoteFromCanvasMenu,
+  emptyCanvasSpot,
   execute,
   expectCenteredInView,
   expectNoNotice,
@@ -20,8 +21,12 @@ import {
   nodeHeader,
   nodeIdByTitle,
   nodeMenu,
+  openCanvasMenu,
+  openNewNodeDialog,
   openProjectFromSidebar,
   readCanvas,
+  recordCanvasCommands,
+  recordedCanvasCommands,
   releaseCanvasCommands,
   renderedViewport,
   scratchDirectory,
@@ -95,9 +100,9 @@ test('spawns nodes with every target choice, readable and without overlap, and n
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Root A', body: 'The first tree' })
+    await createNoteFromCanvasMenu(page, { title: 'Root A', body: 'The first tree' })
 
-    // A user-initiated spawn centers the new node at 100%, in the area the breadcrumb and the minimap leave free.
+    // A user-initiated spawn centers the new node at 100%, in the area the minimap leaves free.
     await spawnFrom(page, 'Root A', 'Child 1')
     expect(await parentTitleOf(page, 'Child 1')).toBe('Root A')
     expect((await renderedViewport(page)).zoom).toBeCloseTo(1, 3)
@@ -156,7 +161,9 @@ test('spawns nodes with every target choice, readable and without overlap, and n
     ]) {
       await spawnFrom(page, source, title)
     }
-    await createNoteFromToolbar(page, { title: 'Root C' })
+    await spawnFrom(page, 'Child 2', 'Root C', async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Start a new tree' }).check()
+    })
     for (const title of ['Extra 8', 'Extra 9', 'Extra 10']) await spawnFrom(page, 'Root C', title)
 
     // Every node is readable at 100% and no two rendered nodes overlap.
@@ -291,11 +298,262 @@ test('carries a whole branch through an Alt+drag even when a node in it changes 
   }
 })
 
+async function seedNoteAt(page: Page, title: string, position: { x: number; y: number }): Promise<string> {
+  const response = await execute(page, { type: 'startTree', node: { entityType: 'note', config: { body: `${title} text` }, title, position } })
+  if (!response.ok || !response.nodeId) throw new Error(JSON.stringify(response))
+  await expect(canvasNode(page, title)).toBeVisible()
+  return response.nodeId
+}
+
+async function selectedTitles(page: Page): Promise<string[]> {
+  return (await page.locator('.spade-node--selected').getByRole('heading').allInnerTexts()).sort()
+}
+
+function selectionBar(page: Page) {
+  return page.getByRole('toolbar', { name: 'Selection' })
+}
+
+test('selects by Shift or Ctrl+click, a Shift+drag box, and Ctrl+A, moves a selection as one command, and clears it with Escape', async () => {
+  test.setTimeout(90_000)
+  const spade = await launchWithProject()
+  const { app, page } = spade
+  try {
+    const northId = await seedNoteAt(page, 'North', { x: 0, y: 0 })
+    const eastId = await seedNoteAt(page, 'East', { x: 600, y: 120 })
+    await seedNoteAt(page, 'South', { x: 200, y: 520 })
+    await fitAll(page)
+    const header = { position: { x: 60, y: 10 } }
+
+    await nodeHeader(page, 'North').click(header)
+    expect(await selectedTitles(page)).toEqual(['North'])
+    await expect(selectionBar(page)).toBeHidden()
+    await nodeHeader(page, 'East').click({ ...header, modifiers: ['Shift'] })
+    expect(await selectedTitles(page)).toEqual(['East', 'North'])
+    await expect(selectionBar(page).getByRole('status')).toHaveText('2 selected')
+    await nodeHeader(page, 'East').click({ ...header, modifiers: ['Control'] })
+    expect(await selectedTitles(page)).toEqual(['North'])
+    await expect(selectionBar(page)).toBeHidden()
+    // A modified click on an inactive body selects the node without giving it input.
+    await nodeBody(page, 'South').click({ modifiers: ['Control'] })
+    expect(await selectedTitles(page)).toEqual(['North', 'South'])
+    await expect(nodeBody(page, 'South')).toHaveAttribute('data-active', 'false')
+    await page.keyboard.press('Escape')
+    expect(await selectedTitles(page)).toEqual([])
+
+    await page.keyboard.press('Control+a')
+    expect(await selectedTitles(page)).toEqual(['East', 'North', 'South'])
+    await expect(selectionBar(page).getByRole('status')).toHaveText('3 selected')
+    await selectionBar(page).getByRole('button', { name: 'Clear selection' }).click()
+    expect(await selectedTitles(page)).toEqual([])
+
+    // A plain drag on empty canvas still pans; Shift+drag draws a box that selects every node it touches.
+    const north = (await canvasNode(page, 'North').boundingBox())!
+    const east = (await canvasNode(page, 'East').boundingBox())!
+    const corner = { x: north.x - 20, y: north.y - 20 }
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('react-flow__pane'), corner)).toBe(true)
+    const viewport = await renderedViewport(page)
+    await page.mouse.move(corner.x, corner.y)
+    await page.mouse.down()
+    await page.mouse.move(corner.x + 40, corner.y + 30, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => (await renderedViewport(page)).x).toBeCloseTo(viewport.x + 40, 0)
+    expect(await selectedTitles(page)).toEqual([])
+    await page.mouse.move(corner.x + 40, corner.y + 30)
+    await page.keyboard.down('Shift')
+    await page.mouse.down()
+    await page.mouse.move(east.x + 40 + 30, east.y + 30 + 30, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    expect(await selectedTitles(page)).toEqual(['East', 'North'])
+
+    // Dragging one selected header carries the whole selection, saved as one move of both nodes.
+    await recordCanvasCommands(app)
+    const grip = (await nodeHeader(page, 'North').boundingBox())!
+    await page.mouse.move(grip.x + 60, grip.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + 60 + 50, grip.y + 10 + 40, { steps: 5 })
+    await page.mouse.move(grip.x + 60 + 100, grip.y + 10 + 80, { steps: 5 })
+    await page.mouse.up()
+    // Both moved by the same distance.
+    await expect
+      .poll(async () => {
+        const [n, e] = (await readCanvas(page)).nodes
+        return n.position.x > 50 && n.position.y > 40 && e.position.x - n.position.x === 600 && e.position.y - n.position.y === 120
+      })
+      .toBe(true)
+    const moves = (await recordedCanvasCommands(app)).filter((command) => command.type === 'moveNodes')
+    expect(moves).toHaveLength(1)
+    expect(moves[0]).toMatchObject({ moves: [{ nodeId: northId }, { nodeId: eastId }] })
+    expect(await selectedTitles(page)).toEqual(['East', 'North'])
+
+    // An active body keeps its own modified clicks and Ctrl+A; the selection does not change.
+    await page.keyboard.press('Escape')
+    await nodeBody(page, 'North').click()
+    await expect(nodeBody(page, 'North')).toHaveAttribute('data-active', 'true')
+    expect(await selectedTitles(page)).toEqual(['North'])
+    const text = nodeBody(page, 'North').getByRole('textbox', { name: 'Note text' })
+    await text.click({ modifiers: ['Shift'] })
+    await text.click({ modifiers: ['Control'] })
+    await page.keyboard.press('Control+a')
+    expect(await selectedTitles(page)).toEqual(['North'])
+    await expect(nodeBody(page, 'North')).toHaveAttribute('data-active', 'true')
+    // The first Escape gives input back to the canvas, the second clears the selection.
+    await page.keyboard.press('Escape')
+    await expect(nodeBody(page, 'North')).toHaveAttribute('data-active', 'false')
+    expect(await selectedTitles(page)).toEqual(['North'])
+    await page.keyboard.press('Escape')
+    expect(await selectedTitles(page)).toEqual([])
+    await expectNoNotice(page)
+  } finally {
+    await spade.app.close()
+  }
+})
+
+test('arranges, collapses, and archives a selection from its bar and its menu, each as one recorded command', async () => {
+  test.setTimeout(90_000)
+  const spade = await launchWithProject()
+  const { app, page } = spade
+  try {
+    const westId = await seedNoteAt(page, 'West', { x: 0, y: 0 })
+    const farId = await seedNoteAt(page, 'Far', { x: 500, y: 80 })
+    const midId = await seedNoteAt(page, 'Mid', { x: 150, y: 400 })
+    await fitAll(page)
+    await recordCanvasCommands(app)
+    const recorded = async (type: string) => (await recordedCanvasCommands(app)).filter((command) => command.type === type)
+    const positions = async () => (await readCanvas(page)).nodes.map((node) => node.position)
+
+    // One node selected: its right-click menu is its own.
+    await nodeHeader(page, 'West').click({ position: { x: 60, y: 10 } })
+    const westHeader = (await nodeHeader(page, 'West').boundingBox())!
+    await page.mouse.click(westHeader.x + 60, westHeader.y + 10, { button: 'right' })
+    await expect(page.getByRole('menu', { name: 'Actions for West' })).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    await page.keyboard.press('Control+a')
+    const bar = selectionBar(page)
+    await bar.getByRole('button', { name: 'Align' }).click()
+    await page.getByRole('menu', { name: 'Align' }).getByRole('menuitem', { name: 'Align top' }).click()
+    await expect.poll(positions).toEqual([
+      { x: 0, y: 0 },
+      { x: 500, y: 0 },
+      { x: 150, y: 0 }
+    ])
+    expect(await recorded('arrangeNodes')).toEqual([
+      { type: 'arrangeNodes', nodeIds: [westId, farId, midId], arrangement: 'align-top' }
+    ])
+    expect((await readCanvas(page)).activity.at(-1)).toMatchObject({ summary: 'Aligned 2 nodes to the top', nodeIds: [farId, midId] })
+
+    // A right-click on any selected node opens the selection's menu, with the bar's actions.
+    const farHeader = (await nodeHeader(page, 'Far').boundingBox())!
+    await page.mouse.click(farHeader.x + 60, farHeader.y + 10, { button: 'right' })
+    const menu = page.getByRole('menu', { name: '3 selected nodes' })
+    await expect(menu).toBeVisible()
+    expect(await menu.getByRole('menuitem').allInnerTexts()).toEqual([
+      'Align',
+      'Distribute',
+      'Tidy',
+      'Same size',
+      'Collapse',
+      'Archive',
+      expect.stringMatching(/^Clear selection\s*Esc$/)
+    ])
+    await menu.getByRole('menuitem', { name: 'Tidy' }).click()
+    await page.getByRole('menu', { name: 'Tidy' }).getByRole('menuitem', { name: 'Tidy as a column' }).click()
+    // In reading order (top, then left): West, Mid, Far; notes are 200 tall, 48 apart.
+    await expect.poll(positions).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 496 },
+      { x: 0, y: 248 }
+    ])
+    expect(await recorded('arrangeNodes')).toHaveLength(2)
+    expect(await recorded('moveNodes')).toEqual([])
+
+    await bar.getByRole('button', { name: 'Collapse' }).click()
+    await expect.poll(async () => (await readCanvas(page)).nodes.map((node) => node.collapsed)).toEqual([true, true, true])
+    expect(await recorded('collapseNodes')).toHaveLength(1)
+    await bar.getByRole('button', { name: 'Expand' }).click()
+    await expect.poll(async () => (await readCanvas(page)).nodes.map((node) => node.collapsed)).toEqual([false, false, false])
+
+    // Archiving the selection is one command, and its Undo one more that restores exactly those nodes.
+    await bar.getByRole('button', { name: 'Archive' }).click()
+    const notice = page.getByRole('region', { name: 'Notices' }).getByRole('status').filter({ hasText: 'Archived 3 nodes.' })
+    await expect(notice).toBeVisible()
+    await expect(page.getByTestId('canvas-node')).toHaveCount(0)
+    await expect(bar).toBeHidden()
+    expect(await recorded('archiveNodes')).toEqual([{ type: 'archiveNodes', nodeIds: [westId, farId, midId] }])
+    await notice.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByTestId('canvas-node')).toHaveCount(3)
+    expect(await recorded('restoreNodes')).toEqual([{ type: 'restoreNodes', nodeIds: [westId, farId, midId] }])
+    expect(await recorded('archiveNode')).toEqual([])
+    expect(await recorded('restoreNode')).toEqual([])
+  } finally {
+    await spade.app.close()
+  }
+})
+
+test('creates a node at the right-clicked point as a new tree, and opens the menu of a right-clicked node at the cursor', async () => {
+  const spade = await launchWithProject()
+  const { page } = spade
+  try {
+    // Nothing sits between the top of the window and the canvas.
+    expect((await page.getByTestId('canvas').boundingBox())!.y).toBe((await page.getByRole('main').boundingBox())!.y)
+
+    await seedNote(page, 'Existing')
+    await fitAll(page)
+    const at = await emptyCanvasSpot(page)
+    const viewport = await renderedViewport(page)
+    const expected = { x: (at.x - viewport.x) / viewport.zoom, y: (at.y - viewport.y) / viewport.zoom }
+
+    // The submenu opens and closes from the keyboard.
+    const menu = await openCanvasMenu(page, at)
+    await expect(menu.getByRole('menuitem', { name: 'New node' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    const types = page.getByRole('menu', { name: 'New node' })
+    await expect(types.getByRole('menuitem').first()).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(types).toBeHidden()
+    await expect(menu.getByRole('menuitem', { name: 'New node' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+
+    // The node starts a new tree with its top-left at the clicked point: there is no target to choose.
+    const dialog = await openNewNodeDialog(page, 'Note', at)
+    await expect(dialog.getByRole('radio', { name: 'Start a new tree' })).toHaveCount(0)
+    await dialog.getByLabel('Title', { exact: true }).fill('Clicked')
+    await dialog.getByRole('button', { name: 'Create' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(canvasNode(page, 'Clicked')).toBeVisible()
+    const created = (await readCanvas(page)).nodes.find((node) => node.title === 'Clicked')!
+    expect(Math.abs(created.position.x - expected.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(created.position.y - expected.y)).toBeLessThanOrEqual(1)
+    expect(await parentTitleOf(page, 'Clicked')).toBeNull()
+
+    // A right-click on a node opens its ⋯ menu at the pointer.
+    await canvasNode(page, 'Clicked').getByRole('button', { name: 'Node actions' }).click()
+    const actions = page.getByRole('menu', { name: 'Actions for Clicked' })
+    const items = await actions.getByRole('menuitem').allInnerTexts()
+    await page.keyboard.press('Escape')
+    await expect(actions).toBeHidden()
+    const header = (await nodeHeader(page, 'Clicked').boundingBox())!
+    const pointer = { x: header.x + 40, y: header.y + header.height / 2 }
+    await page.mouse.click(pointer.x, pointer.y, { button: 'right' })
+    await expect(actions).toBeVisible()
+    expect(await actions.getByRole('menuitem').allInnerTexts()).toEqual(items)
+    const shown = (await actions.boundingBox())!
+    expect(Math.abs(shown.x - pointer.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(shown.y - pointer.y)).toBeLessThanOrEqual(1)
+    await actions.getByRole('menuitem', { name: 'Collapse node' }).click()
+    await expect.poll(async () => (await readCanvas(page)).nodes.find((node) => node.title === 'Clicked')!.collapsed).toBe(true)
+  } finally {
+    await spade.app.close()
+  }
+})
+
 test('zooms the canvas over chrome and inactive bodies, and gives an activated body its own input', async () => {
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Scratch', body: 'Draft' })
+    await createNoteFromCanvasMenu(page, { title: 'Scratch', body: 'Draft' })
     const body = nodeBody(page, 'Scratch')
 
     const zoomBefore = (await renderedViewport(page)).zoom
@@ -339,7 +597,7 @@ test('zooms the canvas over chrome and inactive bodies, and gives an activated b
     await page.keyboard.press('Escape')
     await expect(move).toBeHidden()
     await expect(body).toHaveAttribute('data-active', 'true')
-    await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    await canvasSidebar(page).getByRole('button', { name: 'Keyboard shortcuts' }).click()
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeHidden()
@@ -461,8 +719,8 @@ test('contains a failing body to its node and shows it again after the node chan
 
     // So does Retry, once whatever failed works again.
     await breakText()
-    await canvasNode(page, 'Fragile').getByRole('button', { name: 'Collapse node' }).click()
-    await canvasNode(page, 'Fragile').getByRole('button', { name: 'Expand node' }).click()
+    await nodeMenu(page, 'Fragile', 'Collapse node')
+    await nodeMenu(page, 'Fragile', 'Expand node')
     await expect(text).toHaveValue('Shown again')
     await change('Unshowable')
     await expect(failure).toBeVisible()
@@ -512,22 +770,22 @@ test('reparents, collapses, renames and removes through node chrome, surfacing a
     await move.getByRole('button', { name: 'Move' }).click()
     await expect.poll(() => parentTitleOf(page, 'Loose')).toBeNull()
 
-    // Collapse and expand the branch.
-    await canvasNode(page, 'Root').getByRole('button', { name: 'Collapse branch' }).click()
+    // Collapse and expand the branch; the header counts what it hides.
+    await nodeMenu(page, 'Root', 'Collapse branch')
     await expect(canvasNode(page, 'Middle')).toHaveCount(0)
     await expect(canvasNode(page, 'Leaf')).toHaveCount(0)
-    const expandBranch = canvasNode(page, 'Root').getByRole('button', { name: 'Expand branch (2 hidden)' })
-    await expect(expandBranch).toBeVisible()
-    await expandBranch.click()
+    await expect(nodeHeader(page, 'Root')).toContainText('2 hidden')
+    await nodeMenu(page, 'Root', 'Expand branch (2 hidden)')
     await expect(canvasNode(page, 'Leaf')).toBeVisible()
+    await expect(nodeHeader(page, 'Root')).not.toContainText('hidden')
 
     // Collapse a single node to its header.
-    await canvasNode(page, 'Leaf').getByRole('button', { name: 'Collapse node' }).click()
+    await nodeMenu(page, 'Leaf', 'Collapse node')
     await expect(nodeBody(page, 'Leaf')).toHaveCount(0)
     const zoom = (await renderedViewport(page)).zoom
     const collapsed = (await canvasNode(page, 'Leaf').boundingBox())!
     expect(collapsed.height / zoom).toBeCloseTo(96, 0)
-    await canvasNode(page, 'Leaf').getByRole('button', { name: 'Expand node' }).click()
+    await nodeMenu(page, 'Leaf', 'Expand node')
     await expect(nodeBody(page, 'Leaf')).toBeVisible()
 
     // Inline rename.
@@ -566,7 +824,7 @@ test('keeps a resized node across a relaunch and shows external commands without
   const first = await launchWithProject(userData)
   try {
     const { page } = first
-    await createNoteFromToolbar(page, { title: 'Sized' })
+    await createNoteFromCanvasMenu(page, { title: 'Sized' })
     await page.getByRole('button', { name: 'Zoom to 100%' }).click()
     const node = canvasNode(page, 'Sized')
     await node.hover()
@@ -613,6 +871,8 @@ test('re-renders only the body whose node changed: not on a saved viewport, not 
   try {
     await countBodyRenders(page)
     await openProjectFromSidebar(spade, await scratchDirectory(scratch, 'project'))
+    // Opening a project finishes after the click; the canvas shows once it is selected.
+    await expect(page.getByTestId('canvas')).toBeVisible()
     const stillId = await seedNote(page, 'Still')
     const changingId = await seedNote(page, 'Changing')
     await fitAll(page)
@@ -648,12 +908,8 @@ test('lets a slow creation finish after its dialog is closed, without taking a l
   const spade = await launchWithProject()
   const { page, app } = spade
   try {
-    await createNoteFromToolbar(page, { title: 'Anchor' })
-    const newNote = async (): Promise<ReturnType<Page['getByRole']>> => {
-      await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-      await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Note' }).click()
-      return page.getByRole('dialog', { name: 'New note' })
-    }
+    await createNoteFromCanvasMenu(page, { title: 'Anchor' })
+    const newNote = (): Promise<ReturnType<Page['getByRole']>> => openNewNodeDialog(page, 'Note')
 
     await holdCanvasCommands(app, { type: 'startTree', node: { title: 'Slow' } })
     const slow = await newNote()
@@ -677,7 +933,7 @@ test('lets a slow creation finish after its dialog is closed, without taking a l
 
     await other.getByRole('button', { name: 'Create' }).click()
     await expect(other).toBeHidden()
-    await expect(page.getByRole('navigation', { name: 'Current focus' }).locator('[aria-current="location"]')).toHaveText(/Other/)
+    await expectCenteredInView(page, canvasNode(page, 'Other'))
     await expectNoNotice(page)
   } finally {
     await spade.app.close()
@@ -688,25 +944,16 @@ test('shows a failed creation in the dialog and as a dismissible notice', async 
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    // Paseo lists a provider, then cannot spawn: UI specs run with Paseo disabled in the main process.
-    await installAgentScript(spade.app)
-    await setProviders(spade.app, {
-      providers: [
-        { id: 'claude', label: 'Claude', available: true, status: 'ready', error: null, models: [], modes: [], defaultModeId: null }
-      ]
-    })
-    await page.getByRole('toolbar', { name: 'Canvas' }).getByRole('button', { name: 'New node' }).click()
-    await page.getByRole('menu', { name: 'New node' }).getByRole('menuitem', { name: 'Agent' }).click()
-    const dialog = page.getByRole('dialog', { name: 'New agent' })
-    await expect(dialog.getByLabel('Provider', { exact: true })).toHaveValue('claude')
-    await dialog.getByLabel('Prompt', { exact: true }).fill('Plan the work')
+    // The main process refuses an image node for a file that is not an image.
+    const dialog = await openNewNodeDialog(page, 'Image')
+    await dialog.getByLabel('Path', { exact: true }).fill('notes.txt')
     await dialog.getByRole('button', { name: 'Create' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('Could not create the agent')
+    await expect(dialog.getByRole('alert')).toContainText('Could not create the image')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toBeHidden()
 
     const notice = page.getByRole('region', { name: 'Notices' }).getByRole('alert')
-    await expect(notice).toContainText('Could not create the agent')
+    await expect(notice).toContainText('Could not create the image')
     await notice.getByRole('button', { name: 'Dismiss' }).click()
     await expectNoNotice(page)
     expect((await readCanvas(page)).nodes).toEqual([])

@@ -15,7 +15,7 @@ import {
   parseImageUrl
 } from '../../src/main/files/imageProtocol'
 import { nodeFileSystem, type FileSystemReads } from '../../src/main/files/fileSystem'
-import { fitImageNodeSize } from '../../src/main/files/imageSizing'
+import { fitImageNodeSize } from '../../src/shared/imageSizing'
 import { installWebviewPolicy, type WebviewPolicyTarget } from '../../src/main/files/webviewPolicy'
 import { AssetStore } from '../../src/main/persistence'
 import { IMAGE_EXTENSIONS } from '../../src/shared/paths'
@@ -300,6 +300,28 @@ test('path inspection reports missing, unreadable, and malformed paths as missin
       expect(info.input).toBe(input)
     }
     expect((await service.inspectPath(project, 'nope.png')).isImage).toBe(false)
+  })
+})
+
+test('on Windows, one image is inspected, described, and served in any letter case, past MAX_PATH, and in its \\\\?\\ form', async () => {
+  test.skip(process.platform !== 'win32', 'case-insensitive NTFS names, the 260-character limit, and \\\\?\\ paths are Windows behaviors')
+  await withFixture(async ({ root, project, host, service }) => {
+    await service.start()
+    const directory = join(root, ...Array.from({ length: 8 }, (_, index) => `directory-${index}-${'x'.repeat(30)}`))
+    await mkdir(directory, { recursive: true })
+    const path = join(directory, 'Shot.png')
+    expect(path.length).toBeGreaterThan(260)
+    await writeFile(path, png(3, 4))
+
+    const revisions = new Set<string>()
+    for (const spelling of [path, path.toUpperCase(), `\\\\?\\${path}`]) {
+      expect(await service.inspectPath(project, spelling), spelling).toMatchObject({ kind: 'file', isImage: true })
+      const info = await service.describeImage(project, { kind: 'path', path: spelling })
+      expect(info, spelling).toMatchObject({ width: 3, height: 4 })
+      expect((await host.imageHandler!(new Request(info.url))).status, spelling).toBe(200)
+      revisions.add(info.revision)
+    }
+    expect(revisions.size).toBe(1)
   })
 })
 
@@ -813,7 +835,9 @@ test('only the most recently described images are watched', async () => {
       const changes = collectChanges(service)
       for (const name of ['a.png', 'b.png', 'a.png', 'c.png']) await service.describeImage(project, { kind: 'path', path: name })
 
-      for (const name of ['a.png', 'b.png', 'c.png']) await writeFile(join(root, name), png(9, 9))
+      // A same-length rewrite within a millisecond of the first write can leave mtime, size and inode
+      // unchanged (seen on Windows), which no status poll can detect; changing the size makes it observable.
+      for (const name of ['a.png', 'b.png', 'c.png']) await writeFile(join(root, name), bytes([...png(9, 9)], [0]))
       await expect.poll(() => [...changes].sort()).toEqual([join(root, 'a.png'), join(root, 'c.png')])
       await settle()
       expect(changes).toHaveLength(2)

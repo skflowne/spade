@@ -10,6 +10,7 @@ import { build } from 'esbuild'
 import type { FileService } from '../../src/main/contracts'
 import { WEB_PAGE_PARTITION } from '../../src/shared/builtinEntities'
 import { DOMAIN_RECORD_VERSION, type Project } from '../../src/shared/domain'
+import { TEST_WINDOW_ARGS } from '../test-windows'
 
 // Wires the real Electron binding of the file service into a minimal app, so the image protocol and the
 // guest webview policy run inside Chromium rather than against fakes.
@@ -82,7 +83,7 @@ async function withHarness(run: (harness: Harness) => Promise<void>): Promise<vo
     outfile: main,
     logLevel: 'silent'
   })
-  const app = await electron.launch({ args: [main], env: { ...process.env, SPADE_HARNESS_DATA: data } })
+  const app = await electron.launch({ args: [...TEST_WINDOW_ARGS, main], env: { ...process.env, SPADE_HARNESS_DATA: data } })
   try {
     const window = await app.firstWindow()
     await expect.poll(() => app.evaluate(() => 'fileService' in globalThis)).toBe(true)

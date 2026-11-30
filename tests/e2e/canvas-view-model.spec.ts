@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { bodyShown, branchMoves, canvasView } from '../../src/renderer/src/canvas/viewModel'
-import { FOCUS_MARGIN, focusViewport } from '../../src/renderer/src/canvas/viewportMath'
+import { FOCUS_MARGIN, focusViewport, readableRect } from '../../src/renderer/src/canvas/viewportMath'
 import { createBuiltinEntityRegistry } from '../../src/shared/builtinEntities'
 import {
   DOMAIN_RECORD_VERSION,
@@ -193,24 +193,55 @@ test.describe('focus viewport', () => {
     expect(1000 * fullHeight.zoom + fullHeight.x).toBeCloseTo(500)
   })
 
-  test('centers in the area the overlays leave free and keeps a large node inside it', () => {
-    const covered = { top: 48, bottom: 165 }
-    const small = focusViewport({ x: 100, y: 200, width: 320, height: 200 }, screen, 'readable', limits, covered)
+  // The overview in the bottom-right corner: the minimap with the view controls on top, and their margins.
+  const corner = { width: 235, height: 203 }
+
+  test('centers above the corner overview when the node is as large there as beside it', () => {
+    const small = focusViewport({ x: 100, y: 200, width: 320, height: 200 }, screen, 'readable', limits, corner)
     expect(small.zoom).toBe(1)
     expect(260 * small.zoom + small.x).toBeCloseTo(500)
-    expect(300 * small.zoom + small.y).toBeCloseTo(48 + (800 - 48 - 165) / 2)
+    expect(300 * small.zoom + small.y).toBeCloseTo((800 - 203) / 2)
 
-    // A 960×640 node: zoomed out until it fits between the breadcrumb and the minimap, with the margin kept.
-    const large = focusViewport({ x: 0, y: 0, width: 960, height: 640 }, screen, 'readable', limits, covered)
-    expect(large.zoom).toBeLessThan(1)
-    const top = large.y
-    const bottom = 640 * large.zoom + large.y
-    expect(top).toBeGreaterThanOrEqual(48 + FOCUS_MARGIN - 0.001)
-    expect(bottom).toBeLessThanOrEqual(800 - 165 - FOCUS_MARGIN + 0.001)
-    expect(bottom - top).toBeGreaterThan(800 - 48 - 165 - 2 * FOCUS_MARGIN - 1)
+    // A wide node is larger in the full width above the overview, kept clear of it by the margin.
+    const wide = focusViewport({ x: 0, y: 0, width: 960, height: 400 }, screen, 'fit', limits, corner)
+    expect(960 * wide.zoom).toBeCloseTo(1000 - 2 * FOCUS_MARGIN)
+    expect(400 * wide.zoom + wide.y).toBeLessThanOrEqual(800 - 203 - FOCUS_MARGIN + 0.001)
+  })
 
-    const fullHeight = focusViewport({ x: 0, y: 0, width: 2000, height: 400 }, screen, 'full-height', limits, covered)
-    expect(400 * fullHeight.zoom).toBeCloseTo(800 - 48 - 165 - 2 * FOCUS_MARGIN)
+  test('uses the full height beside the corner overview when the node is larger there, not a full-width band', () => {
+    // At 100% the node is too tall for the area above the overview, and fits beside it.
+    const tall = focusViewport({ x: 0, y: 0, width: 600, height: 700 }, screen, 'readable', limits, corner)
+    expect(tall.zoom).toBe(1)
+    expect(300 + tall.x).toBeCloseTo((1000 - 235) / 2)
+    expect(350 + tall.y).toBeCloseTo(400)
+    expect(600 + tall.x).toBeLessThanOrEqual(1000 - 235 - FOCUS_MARGIN + 0.001)
+
+    const fullHeight = focusViewport({ x: 0, y: 0, width: 2000, height: 400 }, screen, 'full-height', limits, corner)
+    expect(400 * fullHeight.zoom).toBeCloseTo(800 - 2 * FOCUS_MARGIN)
+  })
+
+  test('readable focus sizes the node to the largest free area, less the margins, keeping its top-left corner', () => {
+    const node = { x: 10, y: 20, width: 640, height: 720 }
+    const min = { width: 240, height: 140 }
+    // Beside the overview: 765×800 is larger than the 1000×597 above it.
+    const rect = readableRect(node, screen, min, corner)
+    expect(rect).toEqual({ x: 10, y: 20, width: 765 - 2 * FOCUS_MARGIN, height: 800 - 2 * FOCUS_MARGIN })
+    // Focusing that rect shows it at 100%, filling the area up to the margins.
+    const viewport = focusViewport(rect, screen, 'readable', limits, corner)
+    expect(viewport).toEqual({ x: FOCUS_MARGIN - 10, y: FOCUS_MARGIN - 20, zoom: 1 })
+
+    // A tall screen: the full width above the overview is larger.
+    const tall = { width: 800, height: 1400 }
+    const fullWidth = readableRect(node, tall, min, corner)
+    expect(fullWidth).toEqual({ x: 10, y: 20, width: 800 - 2 * FOCUS_MARGIN, height: 1400 - 203 - 2 * FOCUS_MARGIN })
+    expect(focusViewport(fullWidth, tall, 'readable', limits, corner)).toEqual({
+      x: FOCUS_MARGIN - 10,
+      y: FOCUS_MARGIN - 20,
+      zoom: 1
+    })
+
+    // Never below the smallest size a node can be resized to.
+    expect(readableRect(node, { width: 200, height: 100 }, min)).toEqual({ x: 10, y: 20, width: 240, height: 140 })
   })
 
   test('stays within the zoom limits', () => {
