@@ -9,8 +9,10 @@ type AgentSelectProps = {
   value: string | null
   // Paseo's choices; null when it lists none, and the value is shown as text.
   options: readonly Choice[] | null
-  // Shown for a null value.
+  // Shown for a null value when there is no fallback.
   emptyLabel: string
+  // What a null value means, e.g. the model's default thinking option; shown in its place.
+  fallback?: string | null
   // Names the setting in a failure notice, e.g. "the model".
   subject: string
   // Why the setting cannot be changed right now; null when it can.
@@ -22,7 +24,8 @@ type AgentSelectProps = {
 
 // One setting of a running agent, changed through Paseo. Ids are opaque provider ids with Paseo's labels.
 export function AgentSelect(props: AgentSelectProps): React.JSX.Element | null {
-  const { label, value, options, blocked } = props
+  const { label, options, blocked } = props
+  const value = props.value ?? props.fallback ?? null
   const [pending, setPending] = useState<string | null>(null)
   if (options === null || options.length === 0) {
     return value === null ? null : (
@@ -46,7 +49,7 @@ export function AgentSelect(props: AgentSelectProps): React.JSX.Element | null {
     <select
       className="cr-input agent-select"
       aria-label={label}
-      title={blocked ?? (pending !== null ? `Changing ${props.subject}…` : label)}
+      title={blocked ?? (pending !== null ? `Changing ${props.subject}…` : value === null ? label : `${label}: ${choiceLabel(value, choices)}`)}
       value={pending ?? value ?? ''}
       disabled={blocked !== null || pending !== null}
       onChange={(event) => void change(event.target.value)}

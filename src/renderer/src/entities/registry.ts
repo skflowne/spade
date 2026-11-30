@@ -30,7 +30,7 @@ export class EntityRendererRegistry {
   // Entity types a user can create, in registration order.
   creatable(): Array<{ definition: EntityDefinition; renderer: EntityRendererDefinition }> {
     return [...this.renderers.values()]
-      .filter((renderer) => renderer.CreateForm !== undefined)
+      .filter((renderer) => renderer.CreateForm !== undefined || renderer.createDraft !== undefined)
       .map((renderer) => ({ definition: entities.resolve(renderer.type), renderer }))
   }
 }

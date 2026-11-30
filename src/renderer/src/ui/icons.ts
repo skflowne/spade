@@ -26,10 +26,12 @@ import {
   MagnifyingGlassPlusIcon,
   MapTrifoldIcon,
   NoteIcon,
+  PaperclipIcon,
   PlusIcon,
   QuestionIcon,
   RobotIcon,
   ShareNetworkIcon,
+  StopIcon,
   WarningIcon,
   XIcon,
   type Icon
@@ -72,6 +74,10 @@ export const icons = {
   remove: XIcon,
   stop: XIcon,
   reload: ArrowClockwiseIcon,
+  // The message box: attach context, send, and interrupt the running agent
+  attach: PaperclipIcon,
+  send: ArrowUpIcon,
+  interrupt: StopIcon,
   openExternal: ArrowSquareOutIcon,
   zoomIn: MagnifyingGlassPlusIcon,
   zoomOut: MagnifyingGlassMinusIcon,

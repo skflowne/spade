@@ -120,6 +120,7 @@ class FakePaseo implements PaseoPort {
       provider: input.provider,
       model: input.model ?? 'provider-default-model',
       mode: input.mode ?? 'provider-default-mode',
+      thinkingOptionId: input.thinking ?? null,
       title: input.title ?? null,
       cwd: input.cwd,
       status: 'running'
@@ -401,7 +402,13 @@ test('spawns an agent in the project root and keeps the caller prompt unmodified
 
     const node = onlyNode(canvas, 'spawned-1')
     expect(node.id).toBe(nodeId)
-    expect(node.config).toEqual({ provider: 'claude', model: 'claude-haiku-4-5', mode: 'bypassPermissions', prompt: 'Plan the work\nin detail' })
+    expect(node.config).toEqual({
+      provider: 'claude',
+      model: 'claude-haiku-4-5',
+      mode: 'bypassPermissions',
+      thinking: null,
+      prompt: 'Plan the work\nin detail'
+    })
     expect(node.title).toBe('Plan the work')
     expect(canvas.workspaces).toHaveLength(1)
     expect(canvas.workspaces[0]).toMatchObject({ cwd: projectDirectory, paseoWorkspaceId: 'paseo-workspace-1' })
@@ -474,6 +481,85 @@ test('a spawn whose node cannot be created archives the agent it just created, a
     // Only the agent created by the failed call was archived.
     expect(session.paseo.count('archiveAgent')).toBe(1)
     expect(session.paseo.agents.get('spawned-1')?.archivedAt).toBeNull()
+  })
+})
+
+test('a draft agent has no Paseo agent until its first message starts one with the draft’s settings, thinking included', async () => {
+  await withFixture(async ({ project, projectDirectory, open }) => {
+    const session = await open(new FakePaseo())
+    const draft = { provider: 'claude', model: 'opus', mode: 'plan', thinking: 'high', prompt: null }
+    const { nodeId } = await session.gateway.execute(project.id, { type: 'startTree', node: { entityType: 'agent', config: draft } }, user)
+    expect((await canvasOf(session, project)).nodes).toMatchObject([{ id: nodeId, title: 'Agent', resourceRef: null, config: draft }])
+    expect(session.paseo.spawns).toHaveLength(0)
+
+    // Only the user makes drafts; an agent's spawn still needs a prompt.
+    const agent: Actor = { kind: 'agent', nodeId: null, agentId: 'someone' }
+    const refused = await rejection(session.gateway.execute(project.id, { type: 'startTree', node: { entityType: 'agent', config: draft } }, agent))
+    expect(refused.code).toBe('entity-create-failed')
+
+    const { messageId } = await session.service.startDraft(nodeId!, { text: 'Refactor the parser\nthen test it' }, user)
+    expect(session.paseo.spawns).toEqual([
+      {
+        cwd: projectDirectory,
+        provider: 'claude',
+        model: 'opus',
+        mode: 'plan',
+        thinking: 'high',
+        prompt: `Refactor the parser\nthen test it\n\nReach SPADE as node ${nodeId}.`,
+        images: [],
+        messageId
+      }
+    ])
+    const canvas = await canvasOf(session, project)
+    expect(onlyNode(canvas, 'spawned-1')).toMatchObject({
+      id: nodeId,
+      title: 'Refactor the parser',
+      workspaceId: canvas.workspaces[0].id,
+      config: { provider: 'claude', model: 'opus', mode: 'plan', thinking: 'high', prompt: 'Refactor the parser\nthen test it' }
+    })
+    await session.service.whenIdle()
+    expect(runtimeOf(session, project, nodeId!)).toMatchObject({ agentId: 'spawned-1', thinkingOptionId: 'high' })
+
+    // Started once; no node can be pointed at another resource afterwards, by SPADE or by an agent.
+    expect((await rejection(session.service.startDraft(nodeId!, { text: 'Again' }, user))).code).toBe('not-a-draft')
+    const repoint = { type: 'attachResource' as const, nodeId: nodeId!, resourceRef: { provider: 'paseo', kind: 'agent', id: 'other' } }
+    expect((await rejection(session.gateway.execute(project.id, repoint, user))).code).toBe('invalid-command')
+    expect(session.paseo.spawns).toHaveLength(1)
+  })
+})
+
+test('a Paseo title cut from the prompt gives way to the prompt’s whole first line; a title Paseo wrote replaces it', async () => {
+  await withFixture(async ({ project, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    const firstLine = 'Review the new hand painting tool, make sure its results are right'
+    const nodeId = await spawnRoot(session, project, `${firstLine}\nand fast`)
+    const title = async (): Promise<string> => (await canvasOf(session, project)).nodes.find((node) => node.id === nodeId)!.title
+    expect(await title()).toBe(firstLine)
+
+    // Paseo names an agent after the first 60 characters of its prompt, cut mid-word.
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, title: firstLine.slice(0, 60) })
+    paseo.updated('spawned-1')
+    await session.service.whenIdle()
+    expect(await title()).toBe(firstLine)
+
+    paseo.agents.set('spawned-1', { ...paseo.agents.get('spawned-1')!, title: 'Hand painting review' })
+    paseo.updated('spawned-1')
+    await session.service.whenIdle()
+    expect(await title()).toBe('Hand painting review')
+  })
+})
+
+test('a draft whose node is gone by the time its agent exists archives that agent', async () => {
+  await withFixture(async ({ project, open }) => {
+    const session = await open(new FakePaseo())
+    const draft = { provider: 'claude', model: null, mode: null, prompt: null }
+    const { nodeId } = await session.gateway.execute(project.id, { type: 'startTree', node: { entityType: 'agent', config: draft } }, user)
+    session.paseo.onSpawn = async () => {
+      await session.gateway.execute(project.id, { type: 'removeNode', nodeId: nodeId! }, user)
+    }
+    expect((await rejection(session.service.startDraft(nodeId!, { text: 'Plan' }, user))).code).toBe('unknown-node')
+    expect(session.paseo.calls.filter((call) => call.startsWith('archiveAgent'))).toEqual(['archiveAgent spawned-1'])
   })
 })
 

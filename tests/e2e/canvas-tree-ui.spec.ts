@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { indexTree } from '../../src/shared/tree'
-import { installAgentScript, setProviders } from './agent-harness'
 import {
   bodyRenders,
   canvasNode,
@@ -945,23 +944,16 @@ test('shows a failed creation in the dialog and as a dismissible notice', async 
   const spade = await launchWithProject()
   const { page } = spade
   try {
-    // Paseo lists a provider, then cannot spawn: UI specs run with Paseo disabled in the main process.
-    await installAgentScript(spade.app)
-    await setProviders(spade.app, {
-      providers: [
-        { id: 'claude', label: 'Claude', available: true, status: 'ready', error: null, models: [], modes: [], defaultModeId: null }
-      ]
-    })
-    const dialog = await openNewNodeDialog(page, 'Agent')
-    await expect(dialog.getByLabel('Provider', { exact: true })).toHaveValue('claude')
-    await dialog.getByLabel('Prompt', { exact: true }).fill('Plan the work')
+    // The main process refuses an image node for a file that is not an image.
+    const dialog = await openNewNodeDialog(page, 'Image')
+    await dialog.getByLabel('Path', { exact: true }).fill('notes.txt')
     await dialog.getByRole('button', { name: 'Create' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('Could not create the agent')
+    await expect(dialog.getByRole('alert')).toContainText('Could not create the image')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toBeHidden()
 
     const notice = page.getByRole('region', { name: 'Notices' }).getByRole('alert')
-    await expect(notice).toContainText('Could not create the agent')
+    await expect(notice).toContainText('Could not create the image')
     await notice.getByRole('button', { name: 'Dismiss' }).click()
     await expectNoNotice(page)
     expect((await readCanvas(page)).nodes).toEqual([])

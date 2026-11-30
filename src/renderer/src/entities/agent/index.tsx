@@ -1,9 +1,10 @@
 import { AGENT_ENTITY, PASEO_AGENT_KIND, type AgentConfig } from '@shared/builtinEntities'
+import type { NodeSeed } from '@shared/commands'
 import type { Canvas, CanvasNode } from '@shared/domain'
 import { defineEntityRenderer } from '../registry'
-import type { EntityHost, EntityMenuAction, EntityMenuContext } from '../types'
+import type { EntityDraftContext, EntityHost, EntityMenuAction, EntityMenuContext } from '../types'
 import { AgentBody } from './AgentBody'
-import { AgentCreateForm } from './AgentCreateForm'
+import { draftAgentSeed } from './draftSettings'
 import { AgentsPane } from './AgentsPane'
 import { AgentStatus } from './AgentStatus'
 import { agentNodeHandles } from './nodeHandles'
@@ -11,8 +12,19 @@ import { promptBlockReason } from './status'
 import './agent.css'
 import { icons } from '../../ui/icons'
 
-// The agent conversation entity (plan §7.1): spawn form, header status, conversation, composer,
-// permissions, provider sub-agents, and rich conversation artifacts.
+// The agent conversation entity (plan §7.1): drafts, header status, conversation, composer, permissions,
+// provider sub-agents, and rich conversation artifacts.
+
+// A new agent is a draft node set up in its own composer; its first message starts it in Paseo.
+async function createDraft({ settings }: EntityDraftContext): Promise<NodeSeed> {
+  const result = await window.spadeHost.agents
+    .listProviders()
+    .catch((reason: unknown) => ({ ok: false as const, error: { code: 'failed', message: String(reason) } }))
+  return draftAgentSeed(
+    result.ok ? { ok: true, providers: result.providers } : { ok: false, message: result.error.message },
+    settings?.agentDefaults ?? null
+  )
+}
 
 // The agent node this node was expanded from (a Paseo child or a provider sub-agent), or null.
 function ownerOf(canvas: Canvas, nodeId: string): CanvasNode | null {
@@ -103,7 +115,7 @@ export const agentRenderer = defineEntityRenderer<AgentConfig>({
   icon: icons.agent,
   Body: AgentBody,
   Status: AgentStatus,
-  CreateForm: AgentCreateForm,
+  createDraft,
   Drawer: AgentsPane,
   menuActions,
   closeAction

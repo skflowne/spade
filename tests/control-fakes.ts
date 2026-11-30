@@ -250,6 +250,9 @@ export class FakeAgentService implements AgentService {
   async prompt(): Promise<{ messageId: string }> {
     return { messageId: 'message-1' }
   }
+  async startDraft(): Promise<{ messageId: string }> {
+    return { messageId: 'message-1' }
+  }
   async interrupt(): Promise<void> {}
   async respondToPermission(): Promise<void> {}
   async respondToAgentPermission(): Promise<void> {}

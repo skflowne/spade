@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import type { CanvasCommand, CanvasCommandResponse, NodeSeed } from '@shared/commands'
-import type { Canvas, CanvasNode, ChildOrigin, Project, SourceArtifact } from '@shared/domain'
+import type { AppSettings, Canvas, CanvasNode, ChildOrigin, Project, SourceArtifact } from '@shared/domain'
 import type { Icon } from '../ui/icons'
 import type { ConfirmOptions } from '../ui/prompts'
 
@@ -83,6 +83,11 @@ export type EntityCreateFormProps = {
   onSubmit(seed: NodeSeed): void
 }
 
+export type EntityDraftContext = {
+  project: Project
+  settings: AppSettings | null
+}
+
 export type EntityMenuAction = {
   id: string
   label: string
@@ -106,8 +111,11 @@ export type EntityRendererDefinition<Config = unknown> = {
   // The type's icon from the SPADE icon set, shown in the header and wherever the type is listed.
   icon: Icon
   Body: ComponentType<EntityBodyProps<Config>>
-  // Omitted: the entity cannot be created from the New node menu or Spawn connected….
+  // Omitted, with createDraft also omitted: the entity cannot be created from the New node menu or Spawn connected….
   CreateForm?: ComponentType<EntityCreateFormProps>
+  // Instead of a form: the node is created at once as a draft the user finishes in its body. Resolves with the
+  // draft's seed; rejects with a message for the user when no draft can be made.
+  createDraft?(context: EntityDraftContext): Promise<NodeSeed>
   Status?: ComponentType<EntityStatusProps<Config>>
   // Omitted: the node has no side drawer.
   Drawer?: ComponentType<EntityDrawerProps<Config>>

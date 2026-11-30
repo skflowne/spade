@@ -28,3 +28,9 @@ export function thinkingChoices(provider: AgentProviderInfo | null, modelId: str
   const options = currentModel(provider, modelId)?.thinkingOptions
   return options && options.length > 0 ? options : null
 }
+
+// The thinking option the model uses when none is chosen; null when it offers none or names no default.
+export function defaultThinking(provider: AgentProviderInfo | null, modelId: string | null): string | null {
+  const model = currentModel(provider, modelId)
+  return model?.defaultThinkingOptionId ?? model?.thinkingOptions?.find((option) => option.isDefault)?.id ?? null
+}

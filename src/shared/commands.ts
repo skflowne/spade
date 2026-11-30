@@ -47,6 +47,17 @@ export type CanvasCommand =
   // Moves the whole branch under a new parent; null makes the node a root. Rejects cycles.
   | { type: 'reparent'; nodeId: string; newParentId: string | null }
   | { type: 'setNodeWorkspace'; nodeId: string; workspaceId: string | null }
+  // Points a node that has no resource yet (a draft) at the resource just created for it. Never re-points a node;
+  // agents cannot issue it.
+  | {
+      type: 'attachResource'
+      nodeId: string
+      resourceRef: ResourceRef
+      config?: unknown
+      // Applied only when the node has none.
+      workspaceId?: string
+      title?: string
+    }
   | {
       type: 'updateNode'
       nodeId: string

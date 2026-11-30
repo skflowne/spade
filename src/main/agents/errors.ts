@@ -1,6 +1,8 @@
 export type AgentServiceErrorCode =
   | 'unknown-node'
   | 'not-an-agent'
+  // The node is not a draft agent, or its agent is already starting.
+  | 'not-a-draft'
   // The node mirrors a provider-native sub-agent, which Paseo cannot prompt, interrupt, or ask for permissions.
   | 'unsupported-agent-action'
   | 'agent-missing'

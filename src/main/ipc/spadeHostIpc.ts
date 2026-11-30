@@ -116,6 +116,8 @@ export function registerSpadeHostIpc(options: SpadeHostIpcOptions): () => void {
       result(async () => ({ page: await agents.timeline(args.id(nodeId, 'nodeId'), args.timelineQuery(query)) })),
     'agents.prompt': (nodeId, input) =>
       result(() => agents.prompt(args.id(nodeId, 'nodeId'), args.promptInput(input), USER)),
+    'agents.start': (nodeId, input) =>
+      result(() => agents.startDraft(args.id(nodeId, 'nodeId'), args.promptInput(input), USER)),
     'agents.interrupt': (nodeId) => result(() => agents.interrupt(args.id(nodeId, 'nodeId'))),
     'agents.respondToPermission': (nodeId, requestId, behavior) =>
       result(() =>

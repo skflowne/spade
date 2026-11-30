@@ -99,6 +99,8 @@ export type SpadeHostBridge = {
     onTimelineChanged(listener: (event: { nodeId: string }) => void): () => void
     // Text may be empty when the prompt carries images. Resolves with the id the message was sent with.
     prompt(nodeId: string, input: PromptInput): Promise<Result<{ messageId: string }>>
+    // A draft agent's first message: starts its agent in Paseo with the settings in the node's config.
+    start(nodeId: string, input: PromptInput): Promise<Result<{ messageId: string }>>
     interrupt(nodeId: string): Promise<Result>
     respondToPermission(nodeId: string, requestId: string, behavior: PermissionBehavior): Promise<Result>
     // Opens a provider-native sub-agent as a delegated child node of its parent agent node.

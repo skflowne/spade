@@ -1,11 +1,24 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AgentModeInfo, AgentProviderInfo } from '@shared/agents'
 import { useAppState } from '../../store/hooks'
-import { ProviderCatalog } from './providerCatalog'
+import { ProviderCatalog, type ProvidersState } from './providerCatalog'
 
 // One catalog for every agent selector. A failed read is tried again when a selector mounts or the Paseo
 // connection changes; a daemon switch or a reconnection reads the providers again.
 const catalog = new ProviderCatalog(() => window.spadeHost.agents.listProviders())
+
+// Every provider Paseo lists, read on first use and again after the connection is made anew.
+export function useProviders(): ProvidersState {
+  const snapshot = useSyncExternalStore(catalog.subscribe, catalog.snapshot)
+  const paseo = useAppState()?.paseo
+  const state = paseo?.state
+  const url = paseo?.url
+  useEffect(() => {
+    if (state !== undefined && url !== undefined) catalog.observe({ state, url })
+    catalog.load()
+  }, [state, url])
+  return snapshot
+}
 
 // What Paseo lists for `provider`: its models (with their thinking options) and modes; null until known.
 export function useProviderInfo(provider: string | null): AgentProviderInfo | null {

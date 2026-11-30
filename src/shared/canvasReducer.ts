@@ -164,6 +164,8 @@ function applyChange(canvas: Canvas, command: CanvasCommand, context: CanvasComm
         nodeIds: [node.id]
       }
     }
+    case 'attachResource':
+      return attachResource(canvas, command, context)
     case 'updateNode':
       return updateNode(canvas, command.nodeId, command.patch, context)
     case 'collapseNode':
@@ -371,6 +373,36 @@ function reparent(canvas: Canvas, nodeId: string, newParentId: string | null, co
     outcome: edgeId === undefined ? {} : { edgeId },
     summary: parent ? `Moved ${quote(node)} under ${quote(parent)}` : `Made ${quote(node)} the root of a new tree`,
     nodeIds: parent ? [node.id, parent.id] : [node.id]
+  }
+}
+
+function attachResource(
+  canvas: Canvas,
+  command: Extract<CanvasCommand, { type: 'attachResource' }>,
+  context: CanvasCommandContext
+): Change {
+  const node = requireNode(canvas, command.nodeId)
+  if (context.actor.kind === 'agent') {
+    throw new CanvasCommandError('invalid-command', 'Only SPADE attaches a resource to a node')
+  }
+  if (node.resourceRef !== null) {
+    throw new CanvasCommandError('invalid-command', `${quote(node)} already points at a resource`)
+  }
+  const definition = resolveDefinition(context.entities, node.entityType)
+  const workspaceId = node.workspaceId ?? command.workspaceId ?? null
+  if (workspaceId !== null) requireWorkspace(canvas, workspaceId)
+  const next: CanvasNode = {
+    ...node,
+    resourceRef: { ...command.resourceRef },
+    workspaceId,
+    ...(command.title === undefined ? {} : { title: command.title }),
+    ...(command.config === undefined ? {} : { config: parseConfig(definition, command.config), entityVersion: definition.version }),
+    updatedAt: context.now
+  }
+  return {
+    canvas: replaceNode(canvas, next),
+    summary: `Started ${quote(next)}`,
+    nodeIds: [node.id]
   }
 }
 
