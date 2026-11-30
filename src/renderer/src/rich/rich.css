@@ -284,13 +284,16 @@ pre.rich-raw-html code {
   border: var(--cr-border);
   border-radius: var(--cr-radius-control);
   background: var(--cr-ink-950);
+  color: inherit;
+  font: inherit;
   vertical-align: middle;
 }
 
+/* Whole, at a bounded height: what the agent shows is content. */
 .rich-image img {
   display: block;
   max-width: 100%;
-  max-height: 240px;
+  max-height: 320px;
   object-fit: contain;
 }
 
@@ -300,7 +303,7 @@ pre.rich-raw-html code {
 }
 
 .rich-image--interactive:hover {
-  border-color: var(--faint);
+  border-color: var(--accent);
 }
 
 .rich-image--pending {
@@ -308,10 +311,64 @@ pre.rich-raw-html code {
   height: 64px;
 }
 
-.rich-image--missing {
+.rich-image--missing,
+.rich-image--remote {
   padding: var(--cr-space-2) var(--cr-space-4);
   color: var(--muted);
   font-size: var(--cr-conv-text-code);
+}
+
+.rich-image--remote {
+  border-style: dashed;
+  cursor: pointer;
+}
+
+.rich-image--remote:hover {
+  border-color: var(--faint);
+  color: var(--text);
+}
+
+/* A paragraph of images alone: a row of figures. */
+.rich-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--cr-space-4);
+}
+
+.rich-figures .rich-image {
+  margin: 0;
+}
+
+/* A gallery tile: one height for the row, the image's own shape within bounds (RichImage), cropped from its
+   top where it exceeds them. An image shorter than the row keeps its own size. */
+.rich-image--tile {
+  --tile-height: 132px;
+
+  display: block;
+  flex: none;
+  height: min(var(--tile-height), var(--image-height, var(--tile-height)));
+  aspect-ratio: var(--image-aspect, 4 / 3);
+  margin: 0;
+}
+
+/* Much taller than wide (a full-page screenshot): cropped from its top rather than shown as a sliver. */
+.rich-image--tall {
+  height: min(320px, var(--image-height));
+  aspect-ratio: var(--image-aspect);
+}
+
+.rich-image--tile img,
+.rich-image--tall img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.rich-image--tile.rich-image--pending {
+  width: auto;
 }
 
 /* An image on another machine: loaded only when the user asks. */

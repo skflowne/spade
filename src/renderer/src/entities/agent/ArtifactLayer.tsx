@@ -1,27 +1,27 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { IMAGE_ENTITY, WEB_PAGE_ENTITY } from '@shared/builtinEntities'
 import { decodeFileUrl, type Artifact } from '@shared/artifacts'
 import type { NodeSeed } from '@shared/commands'
 import type { Result } from '@shared/ipc'
-import { ArtifactStateContext, type ArtifactHandler, type ImageResolution, type ImageResolver } from '../../rich'
-import { Dialog } from '../../ui/Dialog'
+import { ArtifactStateContext, type ArtifactHandler, type ImageResolution, type ImageResolver, type ShownImage } from '../../rich'
+import { ImageLightbox } from '../../ui/imageViewer/ImageLightbox'
 import type { EntityHost } from '../types'
 import { ARTIFACT_ACTION_LABELS, decodeImageDataUrl, presentArtifact, type ArtifactActionId, type ArtifactState } from './artifactActions'
 import { ConversationArtifacts } from './artifactStates'
 import { PathChecks, type PathCheck } from './pathChecks'
 import { Popover } from './Popover'
 
-// Rich conversation artifacts (plan §7.1): one actions popover for every path, image, and link in the
-// conversation, a lightbox for images, and the conversation's path existence checks (pathChecks.ts), which the
-// rich components show through ArtifactStateContext. Every action is a bridge command; the renderer never
-// decides to launch anything, and nothing passive touches a network path outside the project.
+// Rich conversation artifacts (plan §7.1): one actions popover for every path and link in the conversation, the
+// full-size view a thumbnail opens with the image's actions, and the conversation's path existence checks
+// (pathChecks.ts), which the rich components show through ArtifactStateContext. Every action is a bridge
+// command; the renderer never decides to launch anything, and nothing passive touches a network path outside
+// the project.
 
 export type ArtifactServices = {
   onArtifact: ArtifactHandler
   resolveImage: ImageResolver
-  // An image the agent produced inline (a data: URL), which has no path.
-  openInlineImage(url: string, anchor: HTMLElement): void
+  // Shows `images[index]` at full size, with the others one step away.
+  openImages(images: readonly ShownImage[], index: number, anchor: HTMLElement): void
 }
 
 const ArtifactContext = createContext<ArtifactServices | null>(null)
@@ -32,8 +32,9 @@ export function useArtifacts(): ArtifactServices {
   return services
 }
 
-type Target = { kind: 'artifact'; artifact: Artifact } | { kind: 'inline-image'; url: string }
-type Open = { target: Target; anchor: HTMLElement }
+type Open = { artifact: Artifact; anchor: HTMLElement }
+type Viewed = { images: readonly ShownImage[]; index: number; opener: HTMLElement }
+type Spawn = (seed: NodeSeed, sourceArtifact: { kind: string; value: string }) => void
 
 type ArtifactLayerProps = {
   projectId: string
@@ -61,12 +62,12 @@ export function ArtifactLayer({ projectId, projectRoot, nodeId, host, revision, 
 
   const resolveImage = useImageResolver(projectId, checks)
   const [open, setOpen] = useState<Open | null>(null)
-  const [lightbox, setLightbox] = useState<{ url: string; label: string } | null>(null)
+  const [viewed, setViewed] = useState<Viewed | null>(null)
 
   const services = useMemo<ArtifactServices>(
     () => ({
       onArtifact(artifact, anchor) {
-        const show = (): void => setOpen({ target: { kind: 'artifact', artifact }, anchor })
+        const show = (): void => setOpen({ artifact, anchor })
         const known = artifact.kind === 'path' ? checks.get(artifact.value) : undefined
         if (!known || !isNegative(known)) {
           show()
@@ -79,14 +80,15 @@ export function ArtifactLayer({ projectId, projectRoot, nodeId, host, revision, 
         })
       },
       resolveImage,
-      openInlineImage(url, anchor) {
-        setOpen({ target: { kind: 'inline-image', url }, anchor })
+      openImages(images, index, anchor) {
+        setOpen(null)
+        setViewed({ images, index, opener: anchor })
       }
     }),
     [checks, resolveImage]
   )
 
-  const spawn = (seed: NodeSeed, sourceArtifact: { kind: string; value: string }): void => {
+  const spawn: Spawn = (seed, sourceArtifact) => {
     void host.requestSpawn({ seed, origin: 'artifact', sourceNodeId: nodeId, sourceArtifact })
   }
 
@@ -95,38 +97,31 @@ export function ArtifactLayer({ projectId, projectRoot, nodeId, host, revision, 
       <ArtifactStateContext.Provider value={states}>{children}</ArtifactStateContext.Provider>
       {open ? (
         <ArtifactPopover
-          key={`${open.target.kind}:${open.target.kind === 'artifact' ? open.target.artifact.value : open.target.url}`}
+          key={open.artifact.value}
           open={open}
           projectId={projectId}
           services={services}
           checks={checks}
           onClose={() => setOpen(null)}
-          onEnlarge={(url, label) => setLightbox({ url, label })}
+          onSpawn={spawn}
+        />
+      ) : null}
+      {viewed ? (
+        <ImageViewer
+          viewed={viewed}
+          projectId={projectId}
+          checks={checks}
+          resolveImage={resolveImage}
+          onStep={(delta) =>
+            setViewed((current) =>
+              current ? { ...current, index: (current.index + delta + current.images.length) % current.images.length } : current
+            )
+          }
+          onClose={() => setViewed(null)}
           onSpawn={spawn}
           notify={host.notify}
         />
       ) : null}
-      {lightbox
-        ? createPortal(
-            // React events bubble through portals; a click in the lightbox must not reach the node behind it.
-            <div className="agent-lightbox" onClick={(event) => event.stopPropagation()}>
-              <Dialog
-                open
-                wide
-                title={lightbox.label}
-                onCancel={() => setLightbox(null)}
-                footer={
-                  <button type="button" className="cr-button" onClick={() => setLightbox(null)}>
-                    Close
-                  </button>
-                }
-              >
-                <img className="agent-lightbox__image" src={lightbox.url} alt={lightbox.label} />
-              </Dialog>
-            </div>,
-            document.body
-          )
-        : null}
     </ArtifactContext.Provider>
   )
 }
@@ -180,9 +175,7 @@ type ArtifactPopoverProps = {
   services: ArtifactServices
   checks: PathChecks
   onClose(): void
-  onEnlarge(url: string, label: string): void
-  onSpawn(seed: NodeSeed, sourceArtifact: { kind: string; value: string }): void
-  notify(message: string): void
+  onSpawn: Spawn
 }
 
 const STATE_NOTES: Record<ArtifactState, string | null> = {
@@ -202,13 +195,12 @@ const STATE_HINTS: Partial<Record<ArtifactState, string>> = {
   unknown: 'SPADE could not check this path.'
 }
 
-function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge, onSpawn, notify }: ArtifactPopoverProps): React.JSX.Element {
-  const { target, anchor } = open
-  const artifact = target.kind === 'artifact' ? target.artifact : null
-  const path = artifact?.kind === 'path' ? artifact.value : null
+function ArtifactPopover({ open, projectId, services, checks, onClose, onSpawn }: ArtifactPopoverProps): React.JSX.Element {
+  const { artifact, anchor } = open
+  const path = artifact.kind === 'path' ? artifact.value : null
   const check = useSyncExternalStore(checks.subscribe, () => (path === null ? undefined : checks.get(path)))
   const info = check?.status === 'done' ? check.info : undefined
-  const [thumbnail, setThumbnail] = useState<string | null>(target.kind === 'inline-image' ? target.url : null)
+  const [thumbnail, setThumbnail] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -216,9 +208,7 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
     if (path !== null) void checks.check(path)
   }, [path, checks])
 
-  const presentation = artifact
-    ? presentArtifact(artifact, check?.status === 'failed' ? 'failed' : info)
-    : { state: 'image' as const, quiet: false, actions: ['enlarge', 'spawn-image'] as ArtifactActionId[] }
+  const presentation = presentArtifact(artifact, check?.status === 'failed' ? 'failed' : info)
 
   useEffect(() => {
     if (presentation.state !== 'image' || !info) return
@@ -229,9 +219,9 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
     }
   }, [presentation.state, info, services])
 
-  const value = artifact ? artifact.value : 'Inline image'
-  const location = artifact?.line ? `:${artifact.line}` : ''
-  const label = artifact === null ? 'Image' : artifact.kind === 'url' ? 'Link' : artifact.isImage ? 'Image' : 'Path'
+  const value = artifact.value
+  const location = artifact.line ? `:${artifact.line}` : ''
+  const label = artifact.kind === 'url' ? 'Link' : artifact.isImage ? 'Image' : 'Path'
   const bridge = window.spadeHost.files
 
   const finish = async (task: Promise<Result>): Promise<void> => {
@@ -256,7 +246,7 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
   }
 
   const run = (action: ArtifactActionId): void => {
-    const resolvedPath = info && info.kind !== 'missing' ? info.absolutePath : (artifact?.value ?? '')
+    const resolvedPath = info && info.kind !== 'missing' ? info.absolutePath : value
     switch (action) {
       case 'check':
         if (path !== null) void checkExplicitly(path)
@@ -275,8 +265,8 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
         void finish(bridge.openExternal(value))
         return
       case 'enlarge':
-        if (thumbnail) onEnlarge(thumbnail, artifact ? artifact.value : 'Inline image')
-        onClose()
+        // The full-size view takes the popover's place.
+        services.openImages([{ src: resolvedPath, label: value, artifact }], 0, anchor)
         return
       case 'spawn-webpage':
         onClose()
@@ -284,17 +274,13 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
         return
       case 'spawn-image':
         onClose()
-        if (target.kind === 'inline-image') {
-          void spawnInlineImage(target.url, onSpawn, notify)
-        } else {
-          onSpawn({ entityType: IMAGE_ENTITY, config: { source: { kind: 'path', path: resolvedPath } } }, { kind: 'image', value })
-        }
+        onSpawn({ entityType: IMAGE_ENTITY, config: { source: { kind: 'path', path: resolvedPath } } }, { kind: 'image', value })
         return
     }
   }
 
   const disabledFor = (action: ArtifactActionId): boolean =>
-    busy || (action === 'enlarge' && !thumbnail) || (action === 'spawn-image' && target.kind === 'artifact' && !info)
+    busy || (action === 'enlarge' && !thumbnail) || (action === 'spawn-image' && !info)
   const note = STATE_NOTES[presentation.state]
   const hint = STATE_HINTS[presentation.state]
 
@@ -334,12 +320,105 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onEnlarge
   )
 }
 
+type ImageViewerProps = {
+  viewed: Viewed
+  projectId: string
+  checks: PathChecks
+  resolveImage: ImageResolver
+  onStep(delta: -1 | 1): void
+  onClose(): void
+  onSpawn: Spawn
+  notify(message: string): void
+}
+
+// The image a thumbnail opened, at full size (fit, 1:1, zoom, pan), with what can be done with it: an image
+// from a file is revealed, copied by path, or spawned as an Image node on that path; an inline one is stored
+// in the asset store first.
+function ImageViewer({ viewed, projectId, checks, resolveImage, onStep, onClose, onSpawn, notify }: ImageViewerProps): React.JSX.Element {
+  const image = viewed.images[viewed.index]
+  const [resolution, setResolution] = useState<{ src: string; result: ImageResolution } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const path = image.artifact?.kind === 'path' ? image.artifact.value : null
+
+  useEffect(() => {
+    let active = true
+    void resolveImage(image.src).then((result) => active && setResolution({ src: image.src, result }))
+    return () => {
+      active = false
+    }
+  }, [image.src, resolveImage])
+
+  const result = resolution?.src === image.src ? resolution.result : undefined
+  const url = result?.kind === 'ready' ? result.url : null
+
+  // Where the file is, as the main process resolved it.
+  const located = async (value: string): Promise<string> => {
+    const check = await checks.check(value)
+    return check.status === 'done' && check.info.kind !== 'missing' ? check.info.absolutePath : value
+  }
+
+  const run = async (task: (target: string) => Promise<Result>, failure: string): Promise<void> => {
+    if (path === null) return
+    setBusy(true)
+    const outcome = await located(path)
+      .then(task)
+      .catch((error: unknown): Result => ({ ok: false, error: { code: 'failed', message: error instanceof Error ? error.message : String(error) } }))
+    setBusy(false)
+    if (!outcome.ok) notify(`${failure}: ${outcome.error.message}`)
+  }
+
+  const spawn = async (): Promise<void> => {
+    onClose()
+    if (path === null) {
+      await spawnInlineImage(image.src, onSpawn, notify)
+      return
+    }
+    onSpawn({ entityType: IMAGE_ENTITY, config: { source: { kind: 'path', path: await located(path) } } }, { kind: 'image', value: path })
+  }
+
+  const bridge = window.spadeHost.files
+  return (
+    <ImageLightbox
+      title={path ?? image.label}
+      alt={image.label}
+      image={url ? { url, width: null, height: null } : null}
+      placeholder={result === undefined ? 'Loading image…' : 'This image is unavailable.'}
+      sequence={{ index: viewed.index, count: viewed.images.length, onStep }}
+      onClose={onClose}
+      returnFocusTo={() => viewed.opener}
+      actions={
+        <>
+          {path !== null ? (
+            <>
+              <button
+                type="button"
+                className="cr-button cr-button--ghost"
+                disabled={busy}
+                onClick={() => void run((target) => bridge.reveal(projectId, target), 'Could not reveal the image')}
+              >
+                {ARTIFACT_ACTION_LABELS.reveal}
+              </button>
+              <button
+                type="button"
+                className="cr-button cr-button--ghost"
+                disabled={busy}
+                onClick={() => void run((target) => bridge.copyText(target), 'Could not copy the path')}
+              >
+                {ARTIFACT_ACTION_LABELS['copy-path']}
+              </button>
+            </>
+          ) : null}
+          <button type="button" className="cr-button" disabled={busy || url === null} onClick={() => void spawn()}>
+            {ARTIFACT_ACTION_LABELS['spawn-image']}
+          </button>
+        </>
+      }
+    />
+  )
+}
+
 // Inline images have no file: they are stored in SPADE's asset store before the Image node is created.
-async function spawnInlineImage(
-  url: string,
-  onSpawn: ArtifactPopoverProps['onSpawn'],
-  notify: (message: string) => void
-): Promise<void> {
+async function spawnInlineImage(url: string, onSpawn: Spawn, notify: (message: string) => void): Promise<void> {
   const image = decodeImageDataUrl(url)
   if (!image) {
     notify('This image cannot be opened as a node.')

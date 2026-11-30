@@ -8,7 +8,7 @@ import {
   wheelZoomFactor,
   zoomPercent,
   zoomViewAt
-} from '../../src/renderer/src/entities/image/imageView'
+} from '../../src/renderer/src/ui/imageViewer/imageView'
 import { IMAGE_NODE_NATIVE_MAX_FRAME, nativeImageNodeSize } from '../../src/shared/imageSizing'
 
 const image = { width: 800, height: 400 }

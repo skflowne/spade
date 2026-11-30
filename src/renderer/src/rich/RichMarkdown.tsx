@@ -30,14 +30,15 @@ export const RichMarkdown = memo(function RichMarkdown({
   className,
   onArtifact,
   resolveImage,
+  onImage,
   onSubmit,
   onAnnotate,
   onEscape
 }: RichMarkdownProps): React.JSX.Element {
   const blocks = useMemo(() => parseRichMarkdown(source), [source])
   const handlers = useMemo(
-    () => ({ onArtifact, resolveImage, onSubmit, onAnnotate, onEscape }),
-    [onAnnotate, onArtifact, onSubmit, resolveImage, onEscape]
+    () => ({ onArtifact, resolveImage, onImage, onSubmit, onAnnotate, onEscape }),
+    [onAnnotate, onArtifact, onImage, onSubmit, resolveImage, onEscape]
   )
   return (
     <HandlersContext.Provider value={handlers}>
@@ -70,7 +71,7 @@ function Block({ block }: { block: RichBlock }): React.JSX.Element {
     }
     case 'paragraph':
       return (
-        <p>
+        <p className={isFigures(block.children) ? 'rich-figures' : undefined}>
           <Inlines inlines={block.children} />
         </p>
       )
@@ -145,6 +146,16 @@ function Block({ block }: { block: RichBlock }): React.JSX.Element {
   }
 }
 
+// A paragraph of images alone is a row of figures, not a sentence.
+function isFigures(inlines: RichInline[]): boolean {
+  let images = 0
+  for (const inline of inlines) {
+    if (inline.type === 'image') images += 1
+    else if (inline.type !== 'break' && !(inline.type === 'text' && inline.text.trim() === '')) return false
+  }
+  return images > 0
+}
+
 const CALLOUT_LABELS = {
   note: 'Note',
   tip: 'Tip',
@@ -202,7 +213,7 @@ function Inlines({ inlines, inLink = false }: { inlines: RichInline[]; inLink?: 
 }
 
 function Inline({ inline, inLink }: { inline: RichInline; inLink: boolean }): ReactNode {
-  const { onArtifact, resolveImage } = useHandlers()
+  const { onArtifact, resolveImage, onImage } = useHandlers()
   switch (inline.type) {
     case 'text':
       return inline.text
@@ -257,6 +268,7 @@ function Inline({ inline, inLink }: { inline: RichInline; inLink: boolean }): Re
           artifact={inLink ? null : inline.artifact}
           resolveImage={resolveImage}
           onArtifact={onArtifact}
+          onImage={inLink ? undefined : onImage}
         />
       )
     case 'break':

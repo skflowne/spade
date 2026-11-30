@@ -1,7 +1,7 @@
-import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ConversationImage, ConversationItem, ToolCallKind, ToolCallStatus } from '@shared/agents'
 import { pathArtifact } from '@shared/artifacts'
-import { ArtifactChip, ArtifactText, CodeBlock, RichImage } from '../../rich'
+import { ArtifactChip, ArtifactText, CodeBlock, RichImage, type ShownImage } from '../../rich'
 import { StatusBadge } from '../../ui/StatusBadge'
 import type { NodeStatusTone } from '../types'
 import { useArtifacts } from './ArtifactLayer'
@@ -25,10 +25,12 @@ export const ConversationItemView = memo(function ConversationItemView({ item }:
           data-item-kind={item.kind}
           aria-label={item.sender ? `Message from ${item.sender.title ?? item.sender.agentId}` : 'Your message'}
         >
-          <p className="agent-message__author">{item.sender ? `From ${item.sender.title ?? item.sender.agentId}` : 'You'}</p>
-          <BoundedText className="agent-message__text">
-            <LinkedText text={item.text} />
-          </BoundedText>
+          {item.sender ? <p className="agent-message__author">From {item.sender.title ?? item.sender.agentId}</p> : null}
+          {item.text.trim() ? (
+            <BoundedText className="agent-message__text">
+              <LinkedText text={item.text} />
+            </BoundedText>
+          ) : null}
           <ItemImages images={item.images} label={item.sender ? 'Image from the agent' : 'Image you sent'} />
         </article>
       )
@@ -100,7 +102,7 @@ function Pane({
   kind: PaneKind
   label: string
   summary: ReactNode | null
-  status?: ReactNode
+  status?: ToolCallStatus
   extra?: ReactNode
   itemKind: ConversationItem['kind']
   toolKind?: ToolCallKind
@@ -116,6 +118,7 @@ function Pane({
       data-item-kind={itemKind}
       data-pane-kind={kind}
       data-tool-kind={toolKind}
+      data-status={status}
       data-testid="conversation-pane"
     >
       <div className="agent-pane__header">
@@ -133,7 +136,8 @@ function Pane({
           {summary === null ? null : <span className="agent-pane__summary">{summary}</span>}
         </button>
         {extra}
-        {status}
+        {/* A finished call says nothing: only what still runs, failed, or was canceled is flagged. */}
+        {status && status !== 'completed' ? <StatusBadge status={{ label: status, tone: TOOL_STATUS_TONE[status] }} /> : null}
       </div>
       {expanded ? (
         <div id={bodyId} className="agent-pane__body">
@@ -171,7 +175,16 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
     <>
       {call.path ? (
         <span className="agent-pane__path">
-          <ArtifactChip artifact={pathArtifact(call.path)} text={call.path} onArtifact={onArtifact} />
+          <ArtifactChip
+            artifact={pathArtifact(call.path)}
+            // Clipped at its start when the row is too narrow (agent.css): <bdi> keeps the path in its own order.
+            text={
+              <span className="agent-pane__clip">
+                <bdi>{call.path}</bdi>
+              </span>
+            }
+            onArtifact={onArtifact}
+          />
         </span>
       ) : null}
       <FactList className="agent-pane__facts" label="Tool call details" facts={toolCallFacts(call)} />
@@ -195,8 +208,8 @@ function ToolCallPane({ call }: { call: ToolCall }): React.JSX.Element {
       kind={kind}
       label={TOOL_LABELS[call.toolKind]}
       // The path chip says what the summary would.
-      summary={call.path ? null : <span className="mono">{call.toolKind === 'other' ? `${call.name} ${call.summary}` : call.summary || call.name}</span>}
-      status={<StatusBadge status={{ label: call.status, tone: TOOL_STATUS_TONE[call.status] }} />}
+      summary={call.path ? null : <span className="mono">{call.summary || call.name}</span>}
+      status={call.status}
       extra={extra}
       itemKind="tool-call"
       toolKind={call.toolKind}
@@ -210,9 +223,17 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
   const sections: ReactNode[] = []
   switch (call.toolKind) {
     case 'shell':
+      // One terminal: the command, then what it printed.
       sections.push(
-        <Output key="command" label="Command" text={call.input ?? call.summary} prefix="$ " />,
-        call.output ? <Output key="output" label="Output" text={call.output} lines={call.size?.lines} /> : null
+        <div key="terminal" className="agent-tool__terminal">
+          <pre className="agent-tool__command" aria-label="Command">
+            <span className="agent-tool__prompt" aria-hidden="true">
+              ${' '}
+            </span>
+            <LinkedText text={call.input ?? call.summary} />
+          </pre>
+          {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} /> : null}
+        </div>
       )
       break
     case 'read':
@@ -230,7 +251,7 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
       )
       break
     default:
-      sections.push(<InputOutput key="io" call={call} />)
+      sections.push(call.input || call.output ? <InputOutput key="io" call={call} /> : null)
   }
   return (
     <>
@@ -248,21 +269,26 @@ function ToolCallDetails({ call }: { call: ToolCall }): React.JSX.Element {
   )
 }
 
+// What went in and what came out; told apart by a caption only when both are there.
 function InputOutput({ call }: { call: ToolCall }): React.JSX.Element {
+  const both = Boolean(call.input && call.output)
   return (
     <>
-      {call.input ? <Output label="Input" text={call.input} /> : null}
-      {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} /> : null}
+      {call.input ? <Output label="Input" text={call.input} captioned={both} /> : null}
+      {call.output ? <Output label="Output" text={call.output} lines={call.size?.lines} captioned={both} /> : null}
     </>
   )
 }
 
-function Output({ label, text, prefix = '', lines }: { label: string; text: string; prefix?: string; lines?: number }): React.JSX.Element {
+function Output({ label, text, lines, captioned = false }: { label: string; text: string; lines?: number; captioned?: boolean }): React.JSX.Element {
   return (
-    <div className="agent-tool__section">
-      <p className="agent-item__label">{label}</p>
+    <div className="agent-tool__section" role="group" aria-label={label}>
+      {captioned ? (
+        <p className="agent-tool__caption" aria-hidden="true">
+          {label}
+        </p>
+      ) : null}
       <BoundedText className="agent-tool__output" lines={lines}>
-        {prefix}
         <LinkedText text={text} />
       </BoundedText>
     </div>
@@ -371,6 +397,8 @@ function linesBelowEdge(element: HTMLElement, total: number | undefined): number
   return hidden > 0 ? hidden : null
 }
 
+// The images of one item, as a row of tiles. A tile opens the image at full size, with the item's other images
+// one step away.
 export function ItemImages({
   images,
   label = 'Image from the agent'
@@ -378,34 +406,37 @@ export function ItemImages({
   images: readonly ConversationImage[]
   label?: string
 }): React.JSX.Element | null {
-  const { onArtifact, resolveImage, openInlineImage } = useArtifacts()
-  if (images.length === 0) return null
+  const { onArtifact, resolveImage, openImages } = useArtifacts()
+  const shown = useMemo<ShownImage[]>(
+    () =>
+      images.map((image, index) => {
+        const inline = /^data:/i.test(image.source)
+        return {
+          src: image.source,
+          // An inline image has no name of its own; one from a file is named by its path.
+          label: inline ? (images.length > 1 ? `${label} (${index + 1} of ${images.length})` : label) : image.source,
+          artifact: inline ? null : pathArtifact(image.source)
+        }
+      }),
+    [images, label]
+  )
+  if (shown.length === 0) return null
   return (
-    <div className="agent-images">
-      {images.map((image, index) =>
-        /^data:/i.test(image.source) ? (
-          <button
-            key={index}
-            type="button"
-            className="rich-image rich-image--interactive"
-            data-artifact-kind="image"
-            aria-label={label}
-            onClick={(event) => openInlineImage(image.source, event.currentTarget)}
-          >
-            <img src={image.source} alt="" draggable={false} />
-          </button>
-        ) : (
-          <RichImage
-            key={index}
-            src={image.source}
-            alt=""
-            title={image.source}
-            artifact={pathArtifact(image.source)}
-            resolveImage={resolveImage}
-            onArtifact={onArtifact}
-          />
-        )
-      )}
+    <div className={shown.length === 1 ? 'agent-images agent-images--single' : 'agent-images'} role="group" aria-label={shown.length === 1 ? 'Image' : `${shown.length} images`}>
+      {shown.map((image, index) => (
+        <RichImage
+          key={index}
+          tile
+          src={image.src}
+          alt=""
+          title={image.artifact ? image.src : null}
+          name={image.artifact ? undefined : image.label}
+          artifact={image.artifact}
+          resolveImage={resolveImage}
+          onArtifact={onArtifact}
+          onImage={(_, anchor) => openImages(shown, index, anchor)}
+        />
+      ))}
     </div>
   )
 }
