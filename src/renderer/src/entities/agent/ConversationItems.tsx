@@ -137,7 +137,7 @@ function Pane({
         </button>
         {extra}
         {/* A finished call says nothing: only what still runs, failed, or was canceled is flagged. */}
-        {status && status !== 'completed' ? <StatusBadge status={{ label: status, tone: TOOL_STATUS_TONE[status] }} /> : null}
+        {status && status !== 'completed' ? <StatusBadge status={{ label: status, tone: TOOL_STATUS_TONE[status], running: status === 'running' }} /> : null}
       </div>
       {expanded ? (
         <div id={bodyId} className="agent-pane__body">

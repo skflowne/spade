@@ -142,6 +142,7 @@
               <div class="rule"><i>01</i><div><b>One primary action per region</b><p>Do not turn every available action blue.</p></div></div>
               <div class="rule"><i>02</i><div><b>Stable states</b><p>Hover, focus, loading, and disabled states preserve control dimensions.</p></div></div>
               <div class="rule"><i>03</i><div><b>Visible labels</b><p>Placeholder text is not a field label. Icon-only controls need accessible names.</p></div></div>
+              <div class="rule"><i>04</i><div><b>One running mark</b><p>Work in progress shows one mark wherever something runs: a small ring turning in the current color (<code>.cr-running</code>), before a running badge's label, on a toggle or count that holds running agents, and on a line saying what still runs. It always sits beside text that names the state. Under reduced motion it is a still, filled dot.</p></div></div>
             </div>
           </div>
         </section>
@@ -166,6 +167,7 @@
               <div class="rule"><i>03</i><div><b>Shared viewport actions</b><p>Project, Group, and Node chrome expose consistent Fit and Full height controls with visible labels or accessible names.</p></div></div>
               <div class="rule"><i>04</i><div><b>No speculative chrome</b><p>Add no other status, menu, badge, or entity action until its behavior exists and ownership is settled.</p></div></div>
               <div class="rule"><i>05</i><div><b>Selection</b><p>A selected node takes the accent border. Two or more selected show the selection bar at the canvas's top center: a panel with an accent-tinted border and shadow 2, the count in accent monospace, then compact ghost buttons, menus marked with a caret. The selection box is a dashed accent outline over an 8% accent wash.</p></div></div>
+              <div class="rule"><i>06</i><div><b>Running glow</b><p>While a node's work runs (its agent, or any agent it lists), a ring outside the node's edge carries an accent gradient with an <code>--cr-ink-100</code> highlight, turning once every 3.2s, over a faint accent ring and a soft blurred halo. It is drawn behind the node's opaque box and never changes the node's size or border, so selection, focus, and attention borders still read on top. Under reduced motion the gradient stands still.</p></div></div>
             </div>
           </div>
         </section>
@@ -224,7 +226,7 @@
           <div class="section-body">
             <div class="subsection do-grid">
               <article class="do-card"><h3>Do</h3><ul><li>Use 120ms feedback and 180ms surface transitions.</li><li>Keep a visible 2px keyboard focus ring.</li><li>Pair semantic color with a label or icon.</li><li>Preserve text selection inside node bodies.</li><li>Respect reduced-motion preferences.</li></ul></article>
-              <article class="do-card dont"><h3>Don't</h3><ul><li>Animate the canvas after direct manipulation stops.</li><li>Use continuous glow, pulse, or scanning effects.</li><li>Translate or scale nodes on hover.</li><li>Use decorative gray for essential text.</li><li>Let hover be the only way to discover essential actions.</li></ul></article>
+              <article class="do-card dont"><h3>Don't</h3><ul><li>Animate the canvas after direct manipulation stops.</li><li>Use continuous glow, pulse, or scanning effects, beyond the running mark and the running glow.</li><li>Translate or scale nodes on hover.</li><li>Use decorative gray for essential text.</li><li>Let hover be the only way to discover essential actions.</li></ul></article>
             </div>
           </div>
         </section>

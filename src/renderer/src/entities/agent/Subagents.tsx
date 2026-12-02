@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { ProviderSubagentInfo } from '@shared/agents'
 import type { EntityHost } from '../types'
+import { StatusBadge } from '../../ui/StatusBadge'
 import { subagentTone } from './status'
+import { subagentRunning } from './work'
 
 // Opens a provider-native sub-agent as a delegated child node of `nodeId` and centers it.
 export async function openSubagentNode(nodeId: string, subagentId: string, host: Pick<EntityHost, 'focusNode' | 'notify'>): Promise<void> {
@@ -31,7 +33,7 @@ export function Subagents({ subagents, onOpen }: SubagentsProps): React.JSX.Elem
           <li key={subagent.id} className="agent-child" aria-label={`Sub-agent ${subagent.title ?? subagent.id}`}>
             <div className="agent-child__line">
               <p className="agent-child__title">{subagent.title ?? 'Sub-agent'}</p>
-              <span className={`cr-badge cr-badge--${subagentTone(subagent.status)}`}>{subagent.status}</span>
+              <StatusBadge status={{ label: subagent.status, tone: subagentTone(subagent.status), running: subagentRunning(subagent) }} />
               <button
                 type="button"
                 className="cr-button agent-child__action"

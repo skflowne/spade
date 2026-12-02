@@ -3,6 +3,7 @@ import type { Project } from '@shared/domain'
 import { useAppState, useProjectActivity, useSpadeStore } from '../store/hooks'
 import { MenuButton } from '../ui/Menu'
 import { usePrompts } from '../ui/prompts'
+import { RunningMark } from '../ui/StatusBadge'
 import { PaseoStatus } from './PaseoStatus'
 import { SettingsDialog } from './SettingsDialog'
 import { icons } from '../ui/icons'
@@ -132,7 +133,12 @@ function ActivityIndicator({ running, attention }: { running: number; attention:
   ].filter((part) => part !== null)
   return (
     <span className="project-activity" role="status" aria-label={parts.join(', ')} title={parts.join(', ')}>
-      {running > 0 ? <span className="project-activity__running">{running}</span> : null}
+      {running > 0 ? (
+        <span className="project-activity__running">
+          <RunningMark />
+          {running}
+        </span>
+      ) : null}
       {attention > 0 ? <span className="project-activity__attention">!</span> : null}
     </span>
   )

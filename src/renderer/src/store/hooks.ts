@@ -4,6 +4,7 @@ import type { Canvas, Project } from '@shared/domain'
 import type { AppState } from '@shared/ipc'
 import { agentDirectory, sameAgentDirectory, type AgentDirectory } from '../canvas/model/activityView'
 import { collapsedDescendants } from '../entities/agent/children'
+import { runningAgentIds } from '../entities/agent/work'
 import type { Notice, SessionPreferences, SpadeStore, StoreState } from './store'
 
 export const StoreContext = createContext<SpadeStore | null>(null)
@@ -70,12 +71,20 @@ export function useFinishedAgents(): ReadonlySet<string> {
 
 export type ProjectActivity = { running: number; attention: number }
 
-// Running counts starting and running agents; attention counts agents waiting for the user. Collapsed Paseo
-// children count too: they have no node of their own.
+// Running counts every running agent: node agents, their running provider sub-agents, and collapsed Paseo
+// children, which have no node of their own. Attention counts agents waiting for the user.
 export function useProjectActivity(projectId: string): ProjectActivity {
-  const running = useStoreState((state) => countRuntimes(state, projectId, ['running', 'starting']))
+  const running = useStoreState((state) => countRunning(state, projectId))
   const attention = useStoreState((state) => countRuntimes(state, projectId, ['attention']))
   return { running, attention }
+}
+
+function countRunning(state: StoreState, projectId: string): number {
+  const running = new Set<string>()
+  for (const runtime of state.runtimes.values()) {
+    if (runtime.projectId === projectId) for (const agentId of runningAgentIds(runtime)) running.add(agentId)
+  }
+  return running.size
 }
 
 function countRuntimes(state: StoreState, projectId: string, activities: readonly string[]): number {

@@ -44,6 +44,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
   const resolved = useMemo(() => resolveEntity(entityRenderers, record), [record])
   const [status, setStatus] = useState<NodeStatus | null>(null)
   const [attention, setAttention] = useState(false)
+  const [working, setWorking] = useState(false)
   const store = useSpadeStore()
   const prompts = usePrompts()
   const restorable = useRestorable(id)
@@ -97,6 +98,13 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
 
   return (
     <>
+      {working ? (
+        // Behind the node's opaque box, so only the ring outside its edge shows.
+        <span className="spade-node__glow" data-testid="node-working-glow" aria-hidden="true">
+          <span className="spade-node__glow-ring" />
+          <span className="spade-node__glow-ring spade-node__glow-ring--halo" />
+        </span>
+      ) : null}
       <article
         className={className}
         data-testid="canvas-node"
@@ -175,6 +183,7 @@ function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): Reac
                 config={resolved.config}
                 project={project}
                 setAttention={setAttention}
+                setWorking={setWorking}
                 drawerOpen={drawerOpen}
                 setDrawerOpen={setDrawerOpen}
               />

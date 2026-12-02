@@ -250,6 +250,7 @@ textarea.cr-input {
 .cr-badge {
   display: inline-flex;
   align-items: center;
+  gap: var(--cr-space-2);
   padding: var(--cr-space-1) var(--cr-space-3);
   border: 1px solid var(--line);
   border-radius: var(--cr-radius-compact);
@@ -283,6 +284,23 @@ textarea.cr-input {
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
+}
+
+/* Work in progress, wherever something runs: a small turning ring in the current color. */
+.cr-running {
+  flex: none;
+  width: 0.7em;
+  height: 0.7em;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--cr-radius-round);
+  animation: cr-running-turn 0.9s linear infinite;
+}
+
+@keyframes cr-running-turn {
+  to {
+    rotate: 1turn;
+  }
 }
 
 .status-dot {
@@ -627,8 +645,10 @@ legend {
 }
 
 .project-activity__running {
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  gap: var(--cr-space-2);
+  grid-auto-flow: column;
+  background: var(--accent);
+  color: var(--cr-ink-950);
 }
 
 .project-activity__attention {
@@ -901,6 +921,60 @@ legend {
 /* Declared before the active and picking states so they still win. */
 .spade-node--attention {
   border-color: var(--warning);
+}
+
+/* The running glow, the style guide's one continuous effect: while the node's agent or any agent it lists runs,
+   a conic gradient turns behind the node's opaque box, so only a ring outside its edge shows. The gradient is a
+   rotated square sized from the ring's larger side (container units), so the turn stays on the compositor. */
+.spade-node__glow {
+  position: absolute;
+  inset: -3px;
+  z-index: -1;
+  border-radius: calc(var(--cr-radius-panel) + 3px);
+  pointer-events: none;
+}
+
+.spade-node__glow-ring {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: rgba(var(--accent-rgb), 0.22);
+  container-type: size;
+}
+
+.spade-node__glow-ring::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150cqmax;
+  height: 150cqmax;
+  background: conic-gradient(
+    transparent 0turn,
+    rgba(var(--accent-rgb), 0.5) 0.16turn,
+    var(--cr-ink-100) 0.25turn,
+    var(--accent) 0.3turn,
+    transparent 0.5turn,
+    rgba(var(--accent-rgb), 0.5) 0.66turn,
+    var(--accent) 0.75turn,
+    transparent 1turn
+  );
+  content: '';
+  translate: -50% -50%;
+  animation: spade-glow-turn 3.2s linear infinite;
+}
+
+.spade-node__glow-ring--halo {
+  inset: -2px;
+  background: transparent;
+  opacity: 0.85;
+  filter: blur(12px);
+}
+
+@keyframes spade-glow-turn {
+  to {
+    rotate: 1turn;
+  }
 }
 
 .spade-node--active {
@@ -1186,6 +1260,17 @@ legend {
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
+  }
+
+  /* Still marked, without motion. */
+  .cr-running {
+    border-top-color: currentColor;
+    background: currentColor;
+    animation: none;
+  }
+
+  .spade-node__glow-ring::before {
+    animation: none;
   }
 }
 

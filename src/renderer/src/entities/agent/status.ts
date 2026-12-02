@@ -7,11 +7,12 @@ export type AgentStatusView = {
   label: string
   tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger'
   description?: string
+  running?: boolean
 }
 
 const ACTIVITY: Record<AgentActivity, Omit<AgentStatusView, 'description'>> = {
-  starting: { label: 'starting', tone: 'info' },
-  running: { label: 'running', tone: 'info' },
+  starting: { label: 'starting', tone: 'info', running: true },
+  running: { label: 'running', tone: 'info', running: true },
   idle: { label: 'idle', tone: 'success' },
   attention: { label: 'needs attention', tone: 'warning' },
   error: { label: 'error', tone: 'danger' },
@@ -30,8 +31,9 @@ export type AgentStatusSource = Pick<
   'resourceState' | 'pendingPermissions' | 'activity' | 'lastError' | 'status' | 'provider' | 'model' | 'mode'
 >
 
-// The header badge. Reachability and pending permissions outrank Paseo's own activity.
-export function agentStatusOf(runtime: AgentStatusSource): AgentStatusView {
+// The header badge. Reachability and pending permissions outrank Paseo's own activity. An idle agent whose
+// sub-agents still run (`delegatedRunning`) reads as such: its task is not done.
+export function agentStatusOf(runtime: AgentStatusSource, delegatedRunning = 0): AgentStatusView {
   const base =
     runtime.resourceState === 'missing'
       ? { label: 'missing', tone: 'danger' as const }
@@ -39,9 +41,12 @@ export function agentStatusOf(runtime: AgentStatusSource): AgentStatusView {
         ? { label: 'stale', tone: 'neutral' as const }
         : runtime.pendingPermissions.length > 0
           ? ACTIVITY.attention
-          : ACTIVITY[runtime.activity]
+          : runtime.activity === 'idle' && delegatedRunning > 0
+            ? { label: 'sub-agents running', tone: 'info' as const, running: true }
+            : ACTIVITY[runtime.activity]
   const error = runtime.lastError ? ` — ${runtime.lastError}` : ''
-  return { ...base, description: `${runtimeIdentity(runtime)} · ${runtime.status}${error}` }
+  const waiting = delegatedRunning > 0 ? ` · ${delegatedRunning} ${delegatedRunning === 1 ? 'sub-agent' : 'sub-agents'} running` : ''
+  return { ...base, description: `${runtimeIdentity(runtime)} · ${runtime.status}${waiting}${error}` }
 }
 
 export function lastAssistantExcerpt(items: readonly ConversationItem[], limit: number): string | null {
