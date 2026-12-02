@@ -171,16 +171,25 @@ test('a taken slot moves right past a node of the same tree, keeping sibling spa
     { id: 'r', at: { x: 0, y: 0 } },
     { id: 'a', at: { x: 0, y: 360 }, parent: 'r' },
     { id: 's', at: { x: 1000, y: 360 }, parent: 'r' },
-    { id: 't', at: { x: 250, y: 720 }, parent: 's' }
+    { id: 't', at: { x: 250, y: 720 }, parent: 's', size: { width: 320, height: 1000 } }
   )
-  // Natural slot: (0, 360 + 200 + 160). t sits at x 250 < 0 + 320 + 96.
+  // Natural slot: (0, 360 + 200 + 160). t sits at x 250 < 0 + 320 + 96. Past it: 666 right, or 1096 down.
   expect(placeNode(canvas, entities, { parentId: 'a', size: NOTE })).toEqual({ x: 250 + 320 + 96, y: 720 })
 })
 
 test('a taken slot moves right past another tree, keeping tree spacing', () => {
-  const canvas = canvasOf({ id: 'a', at: { x: 0, y: 0 } }, { id: 'other', at: { x: 400, y: 360 } })
-  // Natural slot (0, 360) is 80 left of another tree's root; it needs 240 of clearance, so it moves past it.
+  const canvas = canvasOf({ id: 'a', at: { x: 0, y: 0 } }, { id: 'other', at: { x: 400, y: 360 }, size: { width: 320, height: 1000 } })
+  // Natural slot (0, 360) is 80 left of another tree's root; it needs 240 of clearance. Past it: 960 right, or
+  // 1240 down.
   expect(placeNode(canvas, entities, { parentId: 'a', size: NOTE })).toEqual({ x: 400 + 320 + 240, y: 360 })
+})
+
+test('a taken slot moves down instead when that is nearer', () => {
+  // Another tree's agent sits beside the parent, top-aligned: its tree spacing reaches over the first row of
+  // children. Sliding right would cross that whole tree; just below its spacing the column is free.
+  const canvas = canvasOf({ id: 'a', at: { x: 0, y: 0 }, type: 'agent' }, { id: 'other', at: { x: 700, y: 0 }, type: 'agent' })
+  const image = { width: 560, height: 240 }
+  expect(placeNode(canvas, entities, { parentId: 'a', size: image })).toEqual({ x: 0, y: 720 + 240 })
 })
 
 test('another tree beyond tree spacing does not displace the natural slot', () => {
@@ -191,11 +200,12 @@ test('another tree beyond tree spacing does not displace the natural slot', () =
 test('skips several obstacles in a row to the nearest free slot on the right', () => {
   const canvas = canvasOf(
     { id: 'a', at: { x: 0, y: 0 } },
-    { id: 'o1', at: { x: 100, y: 360 } },
+    { id: 'o1', at: { x: 100, y: 360 }, size: { width: 320, height: 2000 } },
     { id: 'o2', at: { x: 500, y: 700 }, type: 'agent' },
     { id: 'far', at: { x: 5000, y: 360 } }
   )
   // o1 pushes to 100+320+240 = 660, where o2 (spans x 500..1140, y 700..1420) collides; next is 1140+240.
+  // Down, o1 alone is 2000 + 240 away.
   expect(placeNode(canvas, entities, { parentId: 'a', size: { width: 320, height: 500 } })).toEqual({
     x: 1140 + 240,
     y: 360
@@ -270,14 +280,11 @@ test('an open drawer is as tall as its node expanded footprint, and at least its
     y: 880
   })
 
-  // A 100-tall node's drawer is still 320 tall: a wide first child clears it.
+  // A 100-tall node's drawer is still 320 tall: a wide first child clears it, below it rather than 1102 right.
   const short = canvasOf({ id: 'r', at: { x: 0, y: 0 }, type: 'agent', size: { width: 640, height: 100 } })
   const wide = { width: 700, height: 200 }
   expect(placeNode(short, entities, { parentId: 'r', size: wide })).toEqual({ x: 0, y: 260 })
-  expect(placeNode(short, entities, { parentId: 'r', size: wide, openDrawers: ['r'] })).toEqual({
-    x: 640 + DRAWER_EXTENT + 96,
-    y: 260
-  })
+  expect(placeNode(short, entities, { parentId: 'r', size: wide, openDrawers: ['r'] })).toEqual({ x: 0, y: 320 + 96 })
 })
 
 test('closed drawers, unknown ids, and drawers of archived nodes reserve nothing', () => {

@@ -369,7 +369,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await popover.getByRole('button', { name: 'Reveal in Explorer' }).click()
   await expect.poll(async () => (await shellCalls(app)).at(-1)).toEqual({ method: 'showItemInFolder', target: join(agentRoot, 'docs', 'notes.txt') })
 
-  await chip('image', shotPath).click()
+  await chip('image', shotPath).click({ button: 'right' })
   popover = page.getByRole('dialog', { name: 'Image actions' })
   await expect(popover.getByRole('button')).toHaveText(['Enlarge', 'Spawn as Image node…', 'Reveal in Explorer', 'Copy path'])
   await popover.getByRole('button', { name: 'Reveal in Explorer' }).click()
@@ -382,7 +382,7 @@ test('the first usable version works end to end against the live Paseo daemon', 
   await expect.poll(async () => (await shellCalls(app)).at(-1)).toEqual({ method: 'openExternal', target: secureUrl })
 
   // Spawn the image into a chosen tree (the Live finding branch), and the local page as a child of the agent.
-  await chip('image', shotPath).click()
+  await chip('image', shotPath).click({ button: 'right' })
   await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Spawn as Image node…' }).click()
   let spawn = page.getByRole('dialog', { name: `Spawn image from ${AGENT_TITLE}` })
   await spawn.getByRole('radio', { name: 'Pick a tree or node' }).check()

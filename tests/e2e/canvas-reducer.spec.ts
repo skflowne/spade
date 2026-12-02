@@ -748,10 +748,10 @@ test.describe('automatic placement across many spawns', () => {
         expect(separated(rectOf(fresh), rectOf(other), gap), `${id} vs ${other.id}`).toBe(true)
       }
 
-      // Children start one parent spacing below their parent.
+      // Children start at least one parent spacing below their parent (further down when that slot is taken).
       if (actualParent !== null) {
         const parentRect = rectOf(session.node(actualParent))
-        expect(fresh.position.y).toBe(parentRect.y + parentRect.height + 160)
+        expect(fresh.position.y).toBeGreaterThanOrEqual(parentRect.y + parentRect.height + 160)
         expect(fresh.position.x).toBeGreaterThanOrEqual(parentRect.x)
       }
       return id

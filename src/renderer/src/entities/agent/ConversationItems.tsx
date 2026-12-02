@@ -397,8 +397,8 @@ function linesBelowEdge(element: HTMLElement, total: number | undefined): number
   return hidden > 0 ? hidden : null
 }
 
-// The images of one item, as a row of tiles. A tile opens the image at full size, with the item's other images
-// one step away.
+// The images of one item, as a row of tiles. A tile spawns its image as a child Image node; its right-click
+// menu opens it at full size, with the item's other images one step away.
 export function ItemImages({
   images,
   label = 'Image from the agent'
@@ -406,7 +406,7 @@ export function ItemImages({
   images: readonly ConversationImage[]
   label?: string
 }): React.JSX.Element | null {
-  const { onArtifact, resolveImage, openImages } = useArtifacts()
+  const { onArtifact, resolveImage, onImage } = useArtifacts()
   const shown = useMemo<ShownImage[]>(
     () =>
       images.map((image, index) => {
@@ -434,7 +434,7 @@ export function ItemImages({
           artifact={image.artifact}
           resolveImage={resolveImage}
           onArtifact={onArtifact}
-          onImage={(_, anchor) => openImages(shown, index, anchor)}
+          onImage={(_, anchor, gesture) => onImage(shown, index, anchor, gesture)}
         />
       ))}
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Artifact } from '../../../shared/artifacts'
 import { useArtifactObserver, useArtifactView } from './artifactState'
-import type { ArtifactHandler, ImageHandler, ImageResolution, ImageResolver } from './handlers'
+import type { ArtifactGesture, ArtifactHandler, ImageHandler, ImageResolution, ImageResolver } from './handlers'
 import './rich.css'
 
 type RichImageProps = {
@@ -13,8 +13,8 @@ type RichImageProps = {
   artifact: Artifact | null
   resolveImage: ImageResolver
   onArtifact: ArtifactHandler
-  // A click on the thumbnail. Without it the click reports the artifact, and an image without one is not
-  // clickable.
+  // A click or right click on the thumbnail. Without it they report the artifact, and an image without one is
+  // not clickable.
   onImage?: ImageHandler
   // The thumbnail's accessible name, when the alternative text is not one.
   name?: string
@@ -138,6 +138,11 @@ export function RichImage({ src, alt, title, artifact, resolveImage, onArtifact,
     )
   }
 
+  const report = (anchor: HTMLElement, gesture: ArtifactGesture): void => {
+    if (onImage) onImage({ src, label, artifact }, anchor, gesture)
+    else if (artifact) onArtifact(artifact, anchor, gesture)
+  }
+
   return (
     <button
       type="button"
@@ -145,9 +150,12 @@ export function RichImage({ src, alt, title, artifact, resolveImage, onArtifact,
       style={style}
       data-artifact-kind="image"
       aria-label={name ?? `Image: ${label}`}
-      onClick={(event) => {
-        if (onImage) onImage({ src, label, artifact }, event.currentTarget)
-        else if (artifact) onArtifact(artifact, event.currentTarget)
+      onClick={(event) => report(event.currentTarget, 'open')}
+      onContextMenu={(event) => {
+        // The image's menu, not the node's.
+        event.preventDefault()
+        event.stopPropagation()
+        report(event.currentTarget, 'menu')
       }}
     >
       {image}

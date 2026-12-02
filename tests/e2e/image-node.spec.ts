@@ -233,6 +233,11 @@ test('an image node opens a typed path relative to the project root, even before
   await failInMain(app, 'files.reveal', 'Explorer could not be started.')
   await nodeMenu(page, 'later.png', 'Reveal in Explorer')
   await expect(noticeAlerts(page)).toContainText('Explorer could not be started.')
+
+  // ✕ closes the image at once, without a confirmation; the file stays.
+  await nodeHeader(page, 'later.png').getByRole('button', { name: 'Close image' }).click()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect.poll(async () => (await readCanvas(page)).nodes.some((node) => node.title === 'later.png')).toBe(false)
   await app.close()
 })
 

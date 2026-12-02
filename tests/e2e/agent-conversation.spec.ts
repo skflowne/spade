@@ -1034,8 +1034,8 @@ test('a screenshot pasted or an image dropped into the message box is sent with 
     const message = conversation(page, 'Agent').getByRole('article', { name: 'Your message' }).filter({ hasText: 'What is wrong here?' })
     const sentImage = message.getByRole('button', { name: 'Image you sent' })
     await expect(sentImage.locator('img')).toHaveJSProperty('naturalWidth', 48)
-    // It opens at full size. It has no file behind it, so it can only become an Image node.
-    await sentImage.click()
+    // A right click opens it at full size. It has no file behind it, so it can only become an Image node.
+    await sentImage.click({ button: 'right' })
     const viewer = page.getByRole('dialog', { name: 'Image you sent' })
     await expect(viewer).toContainText('48×32')
     await expect(viewer.getByRole('button', { name: 'Spawn as Image node…' })).toBeEnabled()
@@ -1313,9 +1313,13 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await expect(nodeBody(page, 'Agent')).toHaveAttribute('data-active', 'true')
     await expect(chip('docs/')).toBeFocused()
 
-    // A thumbnail opens the image at full size, with what can be done with it.
+    // A right click on a thumbnail opens its actions (not the node's menu); Enlarge shows it at full size.
     const image = log.getByRole('button', { name: 'Image: shot' })
-    await image.click()
+    await image.click({ button: 'right' })
+    await expect(page.getByRole('menu', { name: 'Actions for Agent' })).toHaveCount(0)
+    popover = page.getByRole('dialog', { name: 'Image actions' })
+    await expect(popover.getByRole('button')).toHaveText(['Enlarge', 'Spawn as Image node…', 'Reveal in Explorer', 'Copy path'])
+    await popover.getByRole('button', { name: 'Enlarge' }).click()
     const lightbox = page.getByRole('dialog', { name: 'shot.png' })
     await expect(lightbox.getByRole('img')).toHaveAttribute('src', /^spade-image:/)
     await expect(lightbox).toContainText('64×48')
@@ -1333,9 +1337,9 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await lightbox.getByRole('button', { name: 'Close' }).click()
     await expect(lightbox).toBeHidden()
 
-    // The image's path written as text offers the same from the actions popover.
+    // The image's path written as text offers the same on a right click.
     await activate(page, 'Agent')
-    await chip('./shot.png').click()
+    await chip('./shot.png').click({ button: 'right' })
     popover = page.getByRole('dialog', { name: 'Image actions' })
     await expect(popover.getByRole('button')).toHaveText(['Enlarge', 'Spawn as Image node…', 'Reveal in Explorer', 'Copy path'])
     await popover.getByRole('button', { name: 'Enlarge' }).click()
@@ -1346,7 +1350,8 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await expect(chip('./shot.png')).toBeFocused()
 
     // Spawn as Image node: attached to a chosen tree's root, then as a new tree.
-    await image.click()
+    await image.click({ button: 'right' })
+    await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Enlarge' }).click()
     await lightbox.getByRole('button', { name: 'Spawn as Image node…' }).click()
     await expect(lightbox).toBeHidden()
     let spawn = page.getByRole('dialog', { name: 'Spawn image from Agent' })
@@ -1360,22 +1365,36 @@ test('an agent message with a path, an image, and a URL offers every action', as
     await fitAll(page)
     await nodeMenu(page, 'Agent', 'Fit')
     await activate(page, 'Agent')
-    await chip('./shot.png').click()
+    await chip('./shot.png').click({ button: 'right' })
     await page.getByRole('dialog', { name: 'Image actions' }).getByRole('button', { name: 'Spawn as Image node…' }).click()
     spawn = page.getByRole('dialog', { name: 'Spawn image from Agent' })
     await spawn.getByRole('radio', { name: 'Start a new tree' }).check()
     await spawn.getByRole('button', { name: 'Create' }).click()
     await expect(spawn).toBeHidden()
 
+    // A plain click on the thumbnail, then on the path, spawns a child of the conversation at once: no menu, no
+    // target to choose.
+    for (const target of [image, chip('./shot.png')]) {
+      await fitAll(page)
+      await nodeMenu(page, 'Agent', 'Fit')
+      await activate(page, 'Agent')
+      await target.click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    }
+    await expect.poll(async () => (await readCanvas(page)).nodes.filter((node) => node.entityType === 'image').length).toBe(4)
+
     let canvas = await readCanvas(page)
     const images = canvas.nodes.filter((node) => node.entityType === 'image')
-    expect(images).toHaveLength(2)
     for (const node of images) expect(node.config).toEqual({ source: { kind: 'path', path: join(projectRoot, 'shot.png') } })
     const tree = indexTree(canvas)
-    const [attached, rooted] = images
+    const [attached, rooted, ...clicked] = images
     expect(tree.parentOf(attached.id)).toBe(otherRoot.nodeId)
     expect(tree.parentEdgeOf(attached.id)).toMatchObject({ origin: 'artifact', sourceArtifact: { kind: 'image', value: 'shot.png' } })
     expect(tree.parentOf(rooted.id)).toBeNull()
+    for (const node of clicked) {
+      expect(tree.parentOf(node.id)).toBe(nodeId)
+      expect(tree.parentEdgeOf(node.id)).toMatchObject({ origin: 'artifact', sourceArtifact: { kind: 'image' } })
+    }
 
     // The link: browser, copy, and a Web page node (child of the conversation by default).
     await fitAll(page)
@@ -1435,7 +1454,7 @@ test('the images of a message or a tool call are tiles that open in a viewer ste
     expect(tall.width / tall.height).toBeGreaterThan(0.5)
 
     await activate(page, 'Agent')
-    await tiles.nth(0).click()
+    await tiles.nth(0).click({ button: 'right' })
     const viewer = page.getByRole('dialog', { name: 'Image from the agent (1 of 2)' })
     await expect(viewer).toContainText('640×360')
     await expect(viewer.getByTestId('image-position')).toHaveText('1 / 2')
