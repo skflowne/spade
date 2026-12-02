@@ -11,6 +11,7 @@ export { BlockAction, BlockFrame } from './BlockFrame'
 export { CodeBlock, CodeBlockBody } from './CodeBlock'
 export type {
   AnnotateHandler,
+  ArtifactGesture,
   ArtifactHandler,
   ImageHandler,
   ImageResolution,

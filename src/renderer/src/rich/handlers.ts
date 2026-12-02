@@ -3,7 +3,10 @@ import type { SpadeAnnotateInput, SpadeSubmitInput } from '../../../shared/richB
 
 // Host callbacks for rich content. Components never reach the host bridge themselves; the
 // conversation renderer supplies these and decides which actions each artifact offers.
-export type ArtifactHandler = (artifact: Artifact, anchor: HTMLElement) => void
+// 'open': a click, which does the artifact's main thing. 'menu': a right click, which asks for everything that
+// can be done with it.
+export type ArtifactGesture = 'open' | 'menu'
+export type ArtifactHandler = (artifact: Artifact, anchor: HTMLElement, gesture?: ArtifactGesture) => void
 // 'network': an image on another machine, loaded only when the user asks for it.
 export type ImageResolution = { kind: 'ready'; url: string } | { kind: 'unavailable' } | { kind: 'network' }
 // Maps an image path or URL to a loadable URL (e.g. spade-image:). `explicit`: the user asked for this very
@@ -12,7 +15,7 @@ export type ImageResolver = (src: string, options?: { explicit?: boolean }) => P
 // An image the user asked to see whole. `src` is what the content names (a path, or a data: URL); `artifact`
 // is null for an image with no path or link behind it.
 export type ShownImage = { src: string; label: string; artifact: Artifact | null }
-export type ImageHandler = (image: ShownImage, anchor: HTMLElement) => void
+export type ImageHandler = (image: ShownImage, anchor: HTMLElement, gesture: ArtifactGesture) => void
 // The returned promise settles the agent script's `window.spade.submit/annotate` promise.
 export type SubmitHandler = (input: SpadeSubmitInput) => Promise<void> | void
 export type AnnotateHandler = (input: SpadeAnnotateInput) => Promise<void> | void

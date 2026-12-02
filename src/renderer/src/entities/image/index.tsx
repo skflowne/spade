@@ -136,5 +136,12 @@ export const imageRenderer = defineEntityRenderer<ImageConfig>({
         onSelect: withBody((controls) => controls.reload())
       }
     ]
-  }
+  },
+  // An Image node is only a view of an image: ✕ removes it without asking. Nothing on disk is deleted, and any
+  // children move up to its parent.
+  closeAction: ({ node, host }) => ({
+    id: 'close-image',
+    label: 'Close image',
+    onSelect: () => void host.execute({ type: 'removeNode', nodeId: node.id })
+  })
 })

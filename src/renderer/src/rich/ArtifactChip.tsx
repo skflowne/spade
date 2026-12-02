@@ -41,7 +41,13 @@ export function ArtifactButton(props: {
       data-artifact-kind={artifact.isImage ? 'image' : artifact.kind}
       title={props.title}
       {...artifactViewAttributes(view)}
-      onClick={(event) => onArtifact(artifact, event.currentTarget)}
+      onClick={(event) => onArtifact(artifact, event.currentTarget, 'open')}
+      onContextMenu={(event) => {
+        // The artifact's menu, not the node's.
+        event.preventDefault()
+        event.stopPropagation()
+        onArtifact(artifact, event.currentTarget, 'menu')
+      }}
     >
       {props.children}
     </button>

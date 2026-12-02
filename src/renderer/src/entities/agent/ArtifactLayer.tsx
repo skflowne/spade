@@ -2,8 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, u
 import { IMAGE_ENTITY, WEB_PAGE_ENTITY } from '@shared/builtinEntities'
 import { decodeFileUrl, type Artifact } from '@shared/artifacts'
 import type { NodeSeed } from '@shared/commands'
+import type { SourceArtifact } from '@shared/domain'
 import type { Result } from '@shared/ipc'
-import { ArtifactStateContext, type ArtifactHandler, type ImageResolution, type ImageResolver, type ShownImage } from '../../rich'
+import {
+  ArtifactStateContext,
+  type ArtifactGesture,
+  type ArtifactHandler,
+  type ImageResolution,
+  type ImageResolver,
+  type ShownImage
+} from '../../rich'
 import { ImageLightbox } from '../../ui/imageViewer/ImageLightbox'
 import type { EntityHost } from '../types'
 import { ARTIFACT_ACTION_LABELS, decodeImageDataUrl, presentArtifact, type ArtifactActionId, type ArtifactState } from './artifactActions'
@@ -18,10 +26,13 @@ import { Popover } from './Popover'
 // the project.
 
 export type ArtifactServices = {
+  // A click on an image path spawns it as a child Image node; any other click, or a right click, opens the
+  // artifact's actions.
   onArtifact: ArtifactHandler
   resolveImage: ImageResolver
-  // Shows `images[index]` at full size, with the others one step away.
-  openImages(images: readonly ShownImage[], index: number, anchor: HTMLElement): void
+  // `images[index]`, among a message's images. A click spawns it as a child Image node; a right click opens its
+  // actions, whose full-size view has the others one step away.
+  onImage(images: readonly ShownImage[], index: number, anchor: HTMLElement, gesture: ArtifactGesture): void
 }
 
 const ArtifactContext = createContext<ArtifactServices | null>(null)
@@ -32,9 +43,10 @@ export function useArtifacts(): ArtifactServices {
   return services
 }
 
-type Open = { artifact: Artifact; anchor: HTMLElement }
 type Viewed = { images: readonly ShownImage[]; index: number; opener: HTMLElement }
-type Spawn = (seed: NodeSeed, sourceArtifact: { kind: string; value: string }) => void
+// `gallery`: the images the artifact was shown among, for its full-size view.
+type Open = { artifact: Artifact; anchor: HTMLElement; gallery?: Omit<Viewed, 'opener'> }
+type Spawn = (seed: NodeSeed, sourceArtifact: SourceArtifact) => void
 
 type ArtifactLayerProps = {
   projectId: string
@@ -64,30 +76,66 @@ export function ArtifactLayer({ projectId, projectRoot, nodeId, host, revision, 
   const [open, setOpen] = useState<Open | null>(null)
   const [viewed, setViewed] = useState<Viewed | null>(null)
 
-  const services = useMemo<ArtifactServices>(
-    () => ({
-      onArtifact(artifact, anchor) {
-        const show = (): void => setOpen({ artifact, anchor })
-        const known = artifact.kind === 'path' ? checks.get(artifact.value) : undefined
-        if (!known || !isNegative(known)) {
-          show()
-          return
-        }
-        // Found missing, or not checkable, earlier: it may exist now. Still missing, it offers nothing.
-        void checks.check(artifact.value, { refresh: true }).then((result) => {
-          if (result.status === 'done' && result.info.kind === 'missing') return
-          if (anchor.isConnected) show()
-        })
+  const services = useMemo<ArtifactServices>(() => {
+    const showActions = (artifact: Artifact, anchor: HTMLElement, gallery?: Open['gallery']): void => {
+      const show = (): void => setOpen({ artifact, anchor, gallery })
+      const known = artifact.kind === 'path' ? checks.get(artifact.value) : undefined
+      if (!known || !isNegative(known)) {
+        show()
+        return
+      }
+      // Found missing, or not checkable, earlier: it may exist now. Still missing, it offers nothing.
+      void checks.check(artifact.value, { refresh: true }).then((result) => {
+        if (result.status === 'done' && result.info.kind === 'missing') return
+        if (anchor.isConnected) show()
+      })
+    }
+    // The image becomes a child of this conversation's node at once, and is shown. A path that cannot be
+    // spawned from as it is (on another machine, or not checkable) opens its actions instead, which say why.
+    const spawnImagePath = async (artifact: Artifact, anchor: HTMLElement): Promise<void> => {
+      const result = await checks.check(artifact.value, { refresh: true })
+      if (result.status === 'done' && result.info.kind === 'file') {
+        await spawnChild(
+          { entityType: IMAGE_ENTITY, config: { source: { kind: 'path', path: result.info.absolutePath } } },
+          { kind: 'image', value: artifact.value }
+        )
+      } else if (result.status === 'done' && result.info.kind === 'missing') {
+        host.notify(`Image not found: ${artifact.value}`)
+      } else if (anchor.isConnected) {
+        setOpen({ artifact, anchor })
+      }
+    }
+    const spawnChild = async (seed: NodeSeed, sourceArtifact: SourceArtifact): Promise<void> => {
+      const response = await host.execute({ type: 'spawnChild', sourceNodeId: nodeId, node: seed, origin: 'artifact', sourceArtifact })
+      if (response.ok && response.nodeId) host.focusNode(response.nodeId)
+    }
+    return {
+      onArtifact(artifact, anchor, gesture = 'open') {
+        if (gesture === 'open' && artifact.kind === 'path' && artifact.isImage) void spawnImagePath(artifact, anchor)
+        else showActions(artifact, anchor)
       },
       resolveImage,
-      openImages(images, index, anchor) {
-        setOpen(null)
-        setViewed({ images, index, opener: anchor })
+      onImage(images, index, anchor, gesture) {
+        const image = images[index]
+        if (gesture === 'open') {
+          if (image.artifact?.kind === 'path') void spawnImagePath(image.artifact, anchor)
+          else if (image.artifact === null) void spawnInlineImage(image.src, (seed, source) => void spawnChild(seed, source), host.notify)
+          else showActions(image.artifact, anchor)
+          return
+        }
+        // An inline image has no path to act on: its full-size view is its menu.
+        if (image.artifact) showActions(image.artifact, anchor, { images, index })
+        else setViewed({ images, index, opener: anchor })
       }
-    }),
-    [checks, resolveImage]
-  )
+    }
+  }, [checks, resolveImage, host, nodeId])
 
+  const openImages = (images: readonly ShownImage[], index: number, anchor: HTMLElement): void => {
+    setOpen(null)
+    setViewed({ images, index, opener: anchor })
+  }
+
+  // From the actions menu and the full-size view: the user chooses where the node goes.
   const spawn: Spawn = (seed, sourceArtifact) => {
     void host.requestSpawn({ seed, origin: 'artifact', sourceNodeId: nodeId, sourceArtifact })
   }
@@ -101,6 +149,7 @@ export function ArtifactLayer({ projectId, projectRoot, nodeId, host, revision, 
           open={open}
           projectId={projectId}
           services={services}
+          openImages={openImages}
           checks={checks}
           onClose={() => setOpen(null)}
           onSpawn={spawn}
@@ -173,6 +222,8 @@ type ArtifactPopoverProps = {
   open: Open
   projectId: string
   services: ArtifactServices
+  // Shows `images[index]` at full size, with the others one step away.
+  openImages(images: readonly ShownImage[], index: number, anchor: HTMLElement): void
   checks: PathChecks
   onClose(): void
   onSpawn: Spawn
@@ -195,8 +246,8 @@ const STATE_HINTS: Partial<Record<ArtifactState, string>> = {
   unknown: 'SPADE could not check this path.'
 }
 
-function ArtifactPopover({ open, projectId, services, checks, onClose, onSpawn }: ArtifactPopoverProps): React.JSX.Element {
-  const { artifact, anchor } = open
+function ArtifactPopover({ open, projectId, services, openImages, checks, onClose, onSpawn }: ArtifactPopoverProps): React.JSX.Element {
+  const { artifact, anchor, gallery } = open
   const path = artifact.kind === 'path' ? artifact.value : null
   const check = useSyncExternalStore(checks.subscribe, () => (path === null ? undefined : checks.get(path)))
   const info = check?.status === 'done' ? check.info : undefined
@@ -266,7 +317,8 @@ function ArtifactPopover({ open, projectId, services, checks, onClose, onSpawn }
         return
       case 'enlarge':
         // The full-size view takes the popover's place.
-        services.openImages([{ src: resolvedPath, label: value, artifact }], 0, anchor)
+        if (gallery) openImages(gallery.images, gallery.index, anchor)
+        else openImages([{ src: resolvedPath, label: value, artifact }], 0, anchor)
         return
       case 'spawn-webpage':
         onClose()

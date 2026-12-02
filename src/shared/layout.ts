@@ -66,6 +66,16 @@ export function firstFreeSlotRight(start: Point, size: Size, obstacles: readonly
   }
 }
 
+// The nearest position at or below `start`, in the same column, that collides with no obstacle.
+function firstFreeSlotDown(start: Point, size: Size, obstacles: readonly PlacementObstacle[]): Point {
+  let y = start.y
+  for (;;) {
+    const blocking = obstacles.filter((obstacle) => collides({ x: start.x, y }, size, obstacle))
+    if (blocking.length === 0) return { x: start.x, y }
+    y = Math.max(...blocking.map(({ rect, clearance }) => rect.y + rect.height + clearance))
+  }
+}
+
 // Trees sit side by side: a new root goes to the right of all existing content, top-aligned with it.
 export function placeRoot(input: { occupied: readonly Rect[]; size: Size }): Point {
   if (input.occupied.length === 0) return { x: 0, y: 0 }
@@ -74,7 +84,9 @@ export function placeRoot(input: { occupied: readonly Rect[]; size: Size }): Poi
   return { x: right + TREE_SPACING, y: top }
 }
 
-// Trees grow downward: a child goes below its parent, after the earlier siblings' subtrees in the same row.
+// Trees grow downward: a child goes below its parent, after the earlier siblings' subtrees in the same row. A
+// taken slot slides right along the row or down its column, whichever free slot is nearer: sliding only right
+// sends a child under a node with a neighbouring tree beside it far past that tree.
 export function placeChild(input: {
   parent: Rect
   // Bounding rectangles of the parent's existing children's subtrees.
@@ -87,7 +99,9 @@ export function placeChild(input: {
     input.earlierSubtrees.length === 0
       ? input.parent.x
       : Math.max(...input.earlierSubtrees.map((rect) => rect.x + rect.width)) + SIBLING_SPACING
-  return firstFreeSlotRight({ x, y }, input.size, input.obstacles)
+  const right = firstFreeSlotRight({ x, y }, input.size, input.obstacles)
+  const down = firstFreeSlotDown({ x, y }, input.size, input.obstacles)
+  return down.y - y < right.x - x ? down : right
 }
 
 function boundingRect(rects: readonly Rect[]): Rect {

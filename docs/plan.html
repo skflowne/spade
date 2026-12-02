@@ -300,7 +300,7 @@
 <li>Between two agent nodes, a <code>child</code> edge means only that Paseo reports the child as the parent's child. An agent the user creates from an agent node starts related work, not a child: it is placed next to that node as a new tree, not connected.</li>
 <li><code>references</code> edges are optional, non-tree context links (§9). They never affect tree structure.</li>
 </ul>
-<p>Every spawn-as-new-node gesture, whether from node chrome or from an artifact inside a node, asks for a <strong>target</strong>:</p>
+<p>Every spawn-as-new-node gesture, whether from node chrome or from an artifact inside a node, asks for a <strong>target</strong>, except a click on an image in a conversation, which spawns it as a child of that conversation's node at once (§7.1):</p>
 <ol>
 <li><strong>Child of the source node</strong> (default).</li>
 <li><strong>Pick a tree or node:</strong> attach as a child of any chosen node. Choosing a tree attaches to its root.</li>
@@ -527,7 +527,7 @@
 <li>Escape that closes a dialog, popover, or menu does not deactivate the node behind it.</li>
 <li>A right-click on a node opens the node's <code>⋯</code> menu at the pointer, or the selection's menu when the node is one of several selected (§12).</li>
 <li>Selecting never takes input from an active body: a selection box starts only on empty canvas, and a <code>Shift</code> or <code>Ctrl</code> click inside an active body stays the body's. On an inactive body, such a click only selects the node.</li>
-<li>The header holds the icon, the title, which takes all the width the rest leaves, the type, the status, and only these buttons: <code>Focus</code>, <code>Fit</code>, <code>Full height</code>, <code>Restore size</code> once a focus has resized the node, a close button (✕) on agents, and <code>⋯</code>. Related nodes, collapsing and expanding the node or its branch, and every other node action are in <code>⋯</code> and the right-click menu. A node whose branch is collapsed says how many nodes it hides.</li>
+<li>The header holds the icon, the title, which takes all the width the rest leaves, the type, the status, and only these buttons: <code>Focus</code>, <code>Fit</code>, <code>Full height</code>, <code>Restore size</code> once a focus has resized the node, a close button (✕) on agents and images, and <code>⋯</code>. Related nodes, collapsing and expanding the node or its branch, and every other node action are in <code>⋯</code> and the right-click menu. A node whose branch is collapsed says how many nodes it hides.</li>
 <li><code>Fit</code>, <code>Full height</code>, and every other focus move center the node in whichever free canvas area shows it larger: the full width above the overview (the view controls, and the minimap when shown) or the full height beside it. Only the overview's own corner is kept free, not a band across the canvas. <code>Fit all</code> frames the nodes in the area above the overview.</li>
 <li><code>Focus</code> is readable focus: it resizes the node, through the same canvas commands as a resize by hand, to fill the larger free area less small margins at 100% zoom, keeping its top-left corner. <code>Restore size</code> returns it to the exact rect it had before its first focus. That rect is renderer session state, kept until the app quits and never stored on the node. A collapsed node offers no <code>Focus</code>.</li>
 <li><code>Alt+1</code> (<code>Focus</code>), <code>Alt+2</code> (<code>Fit</code>), <code>Alt+3</code> (<code>Full height</code>), and <code>Alt+0</code> (<code>Restore size</code>) act on the current node, the one last clicked or reached by keyboard. They use the physical digit keys, whatever the layout prints on them.</li>
@@ -567,7 +567,7 @@
 <tr>
 <td>File path</td>
 <td>Absolute Windows path, or path relative to the project root, optionally with <code>:line</code></td>
-<td>Reveal in Explorer (selects the file), copy path; if it is an image, Open as Image node</td>
+<td>Reveal in Explorer (selects the file), copy path; if it is an image, see Image</td>
 </tr>
 <tr>
 <td>Folder path</td>
@@ -577,7 +577,7 @@
 <tr>
 <td>Image</td>
 <td>Image path, or image content produced by a tool or message</td>
-<td>Inline thumbnail with bounded height. A click opens it at full size (fit, 1:1, zoom, pan) with Spawn as Image node and, for a file, Reveal in Explorer and copy path. The images of one message or tool call form a row of tiles, stepped through in the viewer. A remote image is never loaded: it is offered as its link.</td>
+<td>Inline thumbnail with bounded height. A click on the thumbnail or on the image's path spawns it as an Image node, a child of this conversation's node, and centers it; no target is asked. A right click opens its actions: Enlarge (full size: fit, 1:1, zoom, pan), Spawn as Image node with the target choice, and, for a file, Reveal in Explorer and copy path. An image with no file behind it opens at full size on a right click, with the same spawn action. The images of one message or tool call form a row of tiles, stepped through in the full-size view. A remote image is never loaded: it is offered as its link.</td>
 </tr>
 <tr>
 <td>URL</td>
@@ -587,7 +587,7 @@
 </tbody>
 </table>
 <ul>
-<li>Every <code>Spawn as…</code> action uses the target choice from §4.6: child of this conversation node (default), pick a tree or node, or start a new tree. The new node records origin <code>artifact</code> with the artifact locator.</li>
+<li>A click on a path or link opens its actions; a right click on any artifact does too. Every <code>Spawn as…</code> action uses the target choice from §4.6: child of this conversation node (default), pick a tree or node, or start a new tree. The new node records origin <code>artifact</code> with the artifact locator, including an image spawned by a click.</li>
 <li>Paths are checked for existence lazily, and missing or unknown ones again when the conversation changes or the path is clicked; missing paths render disabled rather than failing, and a check that fails shows the path as unknown, not missing.</li>
 <li><strong>Network paths.</strong> Decided in SPADE-36: a network (UNC) path outside the project root is never stat-ed, opened, watched, or served because it appears in conversation text. It shows as unchecked until the user explicitly asks for it (<code>Check this path</code>, <code>Load</code>, <code>Reveal</code>), which approves that path for the session. Paths inside the project root are always allowed. Mapped drive letters cannot be told apart from local drives and are not covered (§21).</li>
 <li><strong>Invariant:</strong> files are only revealed, never launched. Only <code>showItemInFolder</code> is used for files; <code>openPath</code> is used only for directories, so a path in a message can never execute a program.</li>
@@ -626,7 +626,7 @@ const defaultConversationExpansion = {
 <li>Default size follows the image's aspect ratio within the legibility bounds in §8; the user can resize.</li>
 <li>Reloads when the file changes on disk. A missing or unreadable file shows an explicit state and keeps the node and its children. A network image outside the project root shows "not loaded" until the user clicks <code>Load</code> (§7.1).</li>
 <li>Decided in B4: each image file SPADE has described is watched by polling that file's status, never its directory, so watching survives editors that replace files and files that disappear and return. At most 256 files are watched; the least recently described stop first.</li>
-<li>Actions: reveal in Explorer, copy path, open full-size, zoom and pan, resize the node to the image or back to fit, spawn child (tree mechanic).</li>
+<li>Actions: reveal in Explorer, copy path, open full-size, zoom and pan, resize the node to the image or back to fit, spawn child (tree mechanic). Its ✕ removes the node at once, without a confirmation: it is only a view, nothing on disk is deleted, and any children move up to its parent.</li>
 <li>Decided in SPADE-47: the node and its full-size view zoom the image around the cursor with the wheel or a pinch, pan it by dragging, and offer <code>Fit</code>, <code>1:1</code> (native pixels), and the current zoom. Inside the node this follows the interaction rule (§6) with no modifier key: the wheel zooms the canvas until the user activates the node, and the image after. The node menu resizes the node to the image's native size, limited to 1600×1200 of image area, with the image at 1:1 and panning for the rest, and back to the default fitted size (§8).</li>
 <li>Large images are decoded lazily and downscaled for display; memory use is bounded by the performance strategy (§12).</li>
 </ul>
@@ -663,7 +663,7 @@ const defaultConversationExpansion = {
 <li><strong>Legible default sizes.</strong> Each entity declares a default size that is readable at 100% zoom. Initial values, to be tuned during the build: agent conversation 640×720; collapsed agent 320×96; web page 960×640; image scaled to its aspect ratio with its longest side 560 (minimum shortest side 240); containers size to their members.</li>
 <li><strong>Reserved space.</strong> A placed node reserves its presented size plus spacing. Initial spacing: 96 between siblings and 160 between a parent and its children; trees are separated by at least 240.</li>
 <li><strong>Collapsed nodes reserve their expanded footprint.</strong> Expanding a node or branch must never overlap a neighbor.</li>
-<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot further along the row of siblings is used.</li>
+<li><strong>Never overlap.</strong> No newly placed node may overlap any existing node, group hull, or container. When the natural slot is taken, the nearest free slot further along the row of siblings or down its column is used.</li>
 <li><strong>Trees grow downward.</strong> A child is placed below its parent. Siblings line up left to right in creation order. Placement is subtree-aware: space is reserved for the extent of earlier siblings' subtrees so later siblings never land on them. A <code>child</code> edge runs from the parent's bottom to the child's top.</li>
 <li><strong>New roots</strong> start beside the existing trees of the target container, to their right, top-aligned.</li>
 <li><strong>User position is authoritative.</strong> Automatic layout never moves a node the user has placed or moved. Nodes move only when the user asks: by dragging, or by arranging a selection (below). A <code>Tidy branch</code> command that re-lays out one branch is not required for v1.</li>
@@ -674,7 +674,7 @@ const defaultConversationExpansion = {
 <p>B2 kept the initial sizes and spacing and settled the cases the rules above left open:</p>
 <ul>
 <li>A first child is left-aligned with its parent, 160 below it. A later sibling starts right of the rightmost extent of the earlier siblings' subtrees, plus sibling spacing, in the same row.</li>
-<li>When the natural slot is taken, the new node slides right in the same row to the nearest free slot. It keeps sibling spacing from nodes of its own tree and tree spacing from other trees.</li>
+<li>When the natural slot is taken, the new node slides right along its row or down its column, whichever reaches a free slot sooner (right on a tie). It keeps sibling spacing from nodes of its own tree and tree spacing from other trees. Sliding only right would send a child under a node with another tree beside it past that whole tree.</li>
 <li>A new root goes 240 right of the rightmost existing content, top-aligned with the topmost node.</li>
 <li>An agent created from an agent node starts a new tree beside that node: 240 to its right, top-aligned, sliding right past anything in the way.</li>
 <li>Archived nodes reserve no space.</li>

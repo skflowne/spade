@@ -34,7 +34,7 @@ export const AssistantMessage = memo(function AssistantMessage({ itemId, text }:
 })
 
 function MarkdownSegment({ answerKey, source }: { answerKey: string; source: string }): React.JSX.Element {
-  const { onArtifact, resolveImage, openImages } = useArtifacts()
+  const { onArtifact, resolveImage, onImage } = useArtifacts()
   const { answerHandlers, leaveAnswer } = useConversation()
   // HTML answers nested inside Markdown (e.g. in a list) share this segment's annotations.
   const { onSubmit, onAnnotate } = answerHandlers(answerKey, null)
@@ -44,7 +44,7 @@ function MarkdownSegment({ answerKey, source }: { answerKey: string; source: str
         source={source}
         onArtifact={onArtifact}
         resolveImage={resolveImage}
-        onImage={(image, anchor) => openImages([image], 0, anchor)}
+        onImage={(image, anchor, gesture) => onImage([image], 0, anchor, gesture)}
         onSubmit={onSubmit}
         onAnnotate={onAnnotate}
         onEscape={leaveAnswer}
