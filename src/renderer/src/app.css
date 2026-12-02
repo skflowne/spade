@@ -1042,8 +1042,10 @@ legend {
   content-visibility: auto;
 }
 
+/* React Flow makes every node unselectable; an active body gives its text back. */
 .spade-node__body.nodrag {
   cursor: auto;
+  user-select: text;
 }
 
 .spade-node__content {
