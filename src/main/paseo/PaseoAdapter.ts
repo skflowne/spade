@@ -382,6 +382,25 @@ export class PaseoAdapter {
     return [...children.values()]
   }
 
+  // Agents without a Paseo parent, neither archived nor background, as Paseo's own agent list shows them.
+  async listTopLevelAgents(): Promise<PaseoAgentSnapshot[]> {
+    const driver = this.requireDriver()
+    const agents: PaseoAgentSnapshot[] = []
+    let cursor: string | undefined
+    do {
+      const page = await driver.fetchAgents({
+        filter: { includeArchived: false, includeBackground: false },
+        page: { limit: LIST_PAGE_LIMIT, ...(cursor ? { cursor } : {}) }
+      })
+      for (const { agent } of page.entries) {
+        const snapshot = toAgentSnapshot(agent)
+        if (snapshot.parentAgentId === null && snapshot.archivedAt === null && !snapshot.background) agents.push(snapshot)
+      }
+      cursor = page.pageInfo.nextCursor ?? undefined
+    } while (cursor)
+    return agents
+  }
+
   // Resolves with the message id, which comes back as the user message's `clientMessageId`. Paseo's timeline
   // keeps only the text: the images reach the provider but are not echoed.
   async sendPrompt(agentId: string, text: string, images: readonly PromptImage[] = []): Promise<string> {

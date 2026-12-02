@@ -18,6 +18,7 @@ export type PaseoPort = Pick<
   | 'archiveAgent'
   | 'getAgent'
   | 'listChildAgents'
+  | 'listTopLevelAgents'
   | 'sendPrompt'
   | 'interrupt'
   | 'setAgentMode'

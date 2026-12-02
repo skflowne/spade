@@ -18,7 +18,9 @@ export const APP_INDEX_MIGRATIONS: readonly DocumentMigration[] = [
   // Format 3 changed only canvases; the index's records only take the new version.
   { fromVersion: 2, migrate: (document) => ({ ...document, projects: restamp(document.projects, 3) }) },
   // Format 4 also changed only canvases.
-  { fromVersion: 3, migrate: (document) => ({ ...document, projects: restamp(document.projects, 4) }) }
+  { fromVersion: 3, migrate: (document) => ({ ...document, projects: restamp(document.projects, 4) }) },
+  // Format 5 also changed only canvases.
+  { fromVersion: 4, migrate: (document) => ({ ...document, projects: restamp(document.projects, 5) }) }
 ]
 
 export const CANVAS_MIGRATIONS: readonly DocumentMigration[] = [
@@ -45,6 +47,18 @@ export const CANVAS_MIGRATIONS: readonly DocumentMigration[] = [
       nodes: restamp(withoutExpansionOverride(document.nodes), 4),
       edges: restamp(document.edges, 4),
       workspaces: restamp(document.workspaces, 4)
+    })
+  },
+  {
+    // Format 5: SPADE adopts the Paseo agents of a project's root, so the canvas again records the resources
+    // whose node was removed, which SPADE must not add back. Nothing was recorded before.
+    fromVersion: 4,
+    migrate: (document) => ({
+      ...document,
+      nodes: restamp(document.nodes, 5),
+      edges: restamp(document.edges, 5),
+      workspaces: restamp(document.workspaces, 5),
+      dismissedResources: []
     })
   }
 ]

@@ -8,6 +8,7 @@ import {
 } from './commands'
 import {
   CANVAS_ACTIVITY_LIMIT,
+  CANVAS_DISMISSED_RESOURCE_LIMIT,
   DOMAIN_RECORD_VERSION,
   type Actor,
   type Canvas,
@@ -210,7 +211,8 @@ function applyChange(canvas: Canvas, command: CanvasCommand, context: CanvasComm
         canvas: {
           ...canvas,
           nodes: canvas.nodes.filter((candidate) => !gone.has(candidate.id)),
-          edges: canvas.edges.filter((edge) => !gone.has(edge.fromNodeId) && !gone.has(edge.toNodeId))
+          edges: canvas.edges.filter((edge) => !gone.has(edge.fromNodeId) && !gone.has(edge.toNodeId)),
+          dismissedResources: dismiss(canvas.dismissedResources, canvas.nodes.filter((candidate) => gone.has(candidate.id)))
         },
         outcome: { removedNodeIds: removed },
         summary: `Removed the branch ${quote(node)} (${removed.length} ${removed.length === 1 ? 'node' : 'nodes'})`,
@@ -244,6 +246,10 @@ function createNode(
   if (seed.ifResourceAbsent && resourceRef) {
     const existing = canvas.nodes.find((node) => node.resourceRef !== null && sameResource(node.resourceRef, resourceRef))
     if (existing) return { canvas, outcome: { nodeId: existing.id, created: false } }
+    // The user removed this resource's node: SPADE must not bring it back on its own.
+    if (context.actor.kind === 'system' && canvas.dismissedResources.some((ref) => sameResource(ref, resourceRef))) {
+      return { canvas, outcome: { created: false } }
+    }
   }
 
   const id = context.nodeId ?? context.createId()
@@ -299,8 +305,11 @@ function createNode(
         : `Started a new tree with ${subject}`
   const related = placement.kind === 'child' ? [placement.parentId] : placement.source ? [placement.source.id] : []
 
+  const dismissedResources = resourceRef
+    ? canvas.dismissedResources.filter((ref) => !sameResource(ref, resourceRef))
+    : canvas.dismissedResources
   return {
-    canvas: { ...canvas, nodes: [...canvas.nodes, node], edges },
+    canvas: { ...canvas, nodes: [...canvas.nodes, node], edges, dismissedResources },
     outcome: { nodeId: id, created: true, ...(edgeId === undefined ? {} : { edgeId }) },
     summary,
     nodeIds: [id, ...related]
@@ -552,7 +561,12 @@ function removeNode(canvas: Canvas, nodeId: string): Change {
   }
   const delegated = removed.length - 1
   return {
-    canvas: { ...canvas, nodes: canvas.nodes.filter((candidate) => !gone.has(candidate.id)), edges },
+    canvas: {
+      ...canvas,
+      nodes: canvas.nodes.filter((candidate) => !gone.has(candidate.id)),
+      edges,
+      dismissedResources: dismiss(canvas.dismissedResources, canvas.nodes.filter((candidate) => gone.has(candidate.id)))
+    },
     outcome: { removedNodeIds: removed },
     summary:
       delegated === 0
@@ -601,6 +615,17 @@ function upsertWorkspace(
 // Provider, kind, and id identify a resource; the revision does not.
 function sameResource(a: ResourceRef, b: ResourceRef): boolean {
   return a.provider === b.provider && a.kind === b.kind && a.id === b.id
+}
+
+// Appends the resources of removed nodes, newest last, each once and without its revision.
+function dismiss(dismissed: ResourceRef[], removed: CanvasNode[]): ResourceRef[] {
+  const refs = removed.flatMap((node) =>
+    node.resourceRef ? [{ provider: node.resourceRef.provider, kind: node.resourceRef.kind, id: node.resourceRef.id }] : []
+  )
+  if (refs.length === 0) return dismissed
+  const unique = refs.filter((ref, index) => refs.findIndex((other) => sameResource(ref, other)) === index)
+  const kept = dismissed.filter((ref) => !unique.some((added) => sameResource(ref, added)))
+  return [...kept, ...unique].slice(-CANVAS_DISMISSED_RESOURCE_LIMIT)
 }
 
 function childEdge(

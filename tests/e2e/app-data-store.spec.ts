@@ -15,6 +15,7 @@ import {
 } from '../../src/main/persistence'
 import {
   CANVAS_ACTIVITY_LIMIT,
+  CANVAS_DISMISSED_RESOURCE_LIMIT,
   DEFAULT_APP_SETTINGS,
   DOMAIN_RECORD_VERSION,
   createEmptyCanvas,
@@ -125,8 +126,16 @@ function populatedCanvas(projectId: string): Canvas {
         summary: 'Spawned Note',
         nodeIds: ['child']
       }
-    ]
+    ],
+    dismissedResources: [{ provider: 'paseo', kind: 'agent', id: 'agent-removed' }]
   }
+}
+
+// The canvas fields formats 3 and 4 stored.
+function beforeFormatFive(canvas: Canvas): Omit<Canvas, 'dismissedResources'> {
+  const fields: Partial<Canvas> = { ...canvas }
+  delete fields.dismissedResources
+  return fields as Omit<Canvas, 'dismissedResources'>
 }
 
 function index(projects: Project[], selectedProjectId: string | null = null): AppIndex {
@@ -370,7 +379,16 @@ test('malformed records are refused before anything is written', async () => {
       { ...valid, activity: [{ ...valid.activity[0], actor: { kind: 'robot' } }] },
       { ...valid, activity: [{ ...valid.activity[0], actor: { kind: 'agent', nodeId: '', agentId: 'agent-1' } }] },
       { ...valid, activity: [{ ...valid.activity[0], actor: { kind: 'agent', agentId: 'agent-1' } }] },
-      { ...valid, dismissedResources: [] }
+      { ...valid, dismissedResources: undefined },
+      { ...valid, dismissedResources: [{ provider: 'paseo', kind: 'agent' }] },
+      {
+        ...valid,
+        dismissedResources: Array.from({ length: CANVAS_DISMISSED_RESOURCE_LIMIT + 1 }, (_, index) => ({
+          provider: 'paseo',
+          kind: 'agent',
+          id: `agent-${index}`
+        }))
+      }
     ]
     for (const malformed of malformedCanvases) {
       await expect(store.saveCanvas(malformed as Canvas)).rejects.toBeInstanceOf(InvalidRecordError)
@@ -461,7 +479,7 @@ test('an older file with no registered migration is refused and left untouched',
   })
 })
 
-test('format 2 files load as the current format: canvases drop the dismissed-resource list, nested records are restamped', async () => {
+test('format 2 files load as the current format: canvases drop the old dismissed-resource list, nested records are restamped', async () => {
   await withTemporaryDirectory(async (directory) => {
     const current = populatedCanvas('alpha')
     const restamp = <Value extends object>(records: Value[]) => records.map((record) => ({ ...record, version: 2 }))
@@ -482,7 +500,7 @@ test('format 2 files load as the current format: canvases drop the dismissed-res
     await writeFile(join(directory, 'index.json'), JSON.stringify(formatTwoIndex))
 
     const store = new AppDataStore({ directory, now: () => fixedNow })
-    const expectedCanvas = { ...current, activity: current.activity.slice(0, 1) }
+    const expectedCanvas = { ...current, activity: current.activity.slice(0, 1), dismissedResources: [] }
     expect(await store.loadCanvas('alpha')).toEqual(expectedCanvas)
     expect(await store.loadIndex()).toEqual(currentIndex)
 
@@ -494,7 +512,39 @@ test('format 2 files load as the current format: canvases drop the dismissed-res
     ])
     const persisted = JSON.parse(await readFile(join(directory, 'canvases', 'alpha.json'), 'utf8'))
     expect(persisted).toEqual(expectedCanvas)
-    expect(persisted).not.toHaveProperty('dismissedResources')
+    // Format 2 recorded removed delegated children, which format 5's list does not mean.
+    expect(persisted.dismissedResources).toEqual([])
+  })
+})
+
+test('format 4 files load as the current format: canvases start with no dismissed resources', async () => {
+  await withTemporaryDirectory(async (directory) => {
+    const current = populatedCanvas('alpha')
+    const restamp = <Value extends object>(records: Value[]) => records.map((record) => ({ ...record, version: 4 }))
+    const formatFourCanvas = {
+      ...beforeFormatFive(current),
+      version: 4,
+      nodes: restamp(current.nodes),
+      edges: restamp(current.edges),
+      workspaces: restamp(current.workspaces)
+    }
+    const currentIndex = index([project('alpha')], 'alpha')
+    const formatFourIndex = { ...currentIndex, version: 4, projects: restamp(currentIndex.projects) }
+    await mkdir(join(directory, 'canvases'), { recursive: true })
+    await writeFile(join(directory, 'canvases', 'alpha.json'), JSON.stringify(formatFourCanvas))
+    await writeFile(join(directory, 'index.json'), JSON.stringify(formatFourIndex))
+
+    const store = new AppDataStore({ directory, now: () => fixedNow })
+    const expected: Canvas = { ...current, dismissedResources: [] }
+    expect(await store.loadCanvas('alpha')).toEqual(expected)
+    expect(await store.loadIndex()).toEqual(currentIndex)
+    expect(await listFiles(directory)).toEqual([
+      `backups/canvas-alpha.v4.${fixedStamp}.json`,
+      `backups/index.v4.${fixedStamp}.json`,
+      'canvases/alpha.json',
+      'index.json'
+    ])
+    expect(JSON.parse(await readFile(join(directory, 'canvases', 'alpha.json'), 'utf8'))).toEqual(expected)
   })
 })
 
@@ -504,10 +554,10 @@ test('format 3 files load as the current format: agent nodes drop the per-conver
     const agentConfig = { provider: 'claude', model: 'opus', mode: 'default', prompt: 'Plan' }
     const agent = node('alpha', 'agent', { entityType: 'agent', title: 'Planner', config: agentConfig })
     const plain = node('alpha', 'plain-agent', { entityType: 'agent', title: 'Worker', config: { ...agentConfig, prompt: null } })
-    const expected: Canvas = { ...current, nodes: [...current.nodes, agent, plain] }
+    const expected: Canvas = { ...current, nodes: [...current.nodes, agent, plain], dismissedResources: [] }
     const restamp = <Value extends object>(records: Value[]) => records.map((record) => ({ ...record, version: 3 }))
     const formatThreeCanvas = {
-      ...current,
+      ...beforeFormatFive(current),
       version: 3,
       nodes: restamp([...current.nodes, { ...agent, config: { ...agentConfig, expansion: { read: true, html: false } } }, plain]),
       edges: restamp(current.edges),

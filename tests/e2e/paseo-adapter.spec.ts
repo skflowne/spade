@@ -635,6 +635,41 @@ test('lists managed children only by their durable parent label, across pages an
   await adapter.stop()
 })
 
+test('lists top-level agents across pages, leaving out children, archived, background, and internal agents', async () => {
+  const driver = new FakeDriver()
+  driver.agentPages = [
+    {
+      entries: [
+        { agent: agentRecord('top-a') },
+        { agent: agentRecord('child', { labels: { 'paseo.parent-agent-id': 'top-a' } }) },
+        { agent: agentRecord('archived', { archivedAt: LONG_AGO }) }
+      ],
+      nextCursor: 'page-2'
+    },
+    {
+      entries: [
+        { agent: agentRecord('background', { background: true }) },
+        { agent: agentRecord('internal', { internal: true }) },
+        { agent: agentRecord('top-b') }
+      ],
+      nextCursor: null
+    }
+  ]
+  const { adapter } = await connectedAdapter(driver)
+
+  const agents = await adapter.listTopLevelAgents()
+
+  expect(agents.map(({ id, parentAgentId, background }) => [id, parentAgentId, background])).toEqual([
+    ['top-a', null, false],
+    ['top-b', null, false]
+  ])
+  expect(driver.callsOf('fetchAgents')).toEqual([
+    [{ filter: { includeArchived: false, includeBackground: false }, page: { limit: 200 } }],
+    [{ filter: { includeArchived: false, includeBackground: false }, page: { limit: 200, cursor: 'page-2' } }]
+  ])
+  await adapter.stop()
+})
+
 test('prompts, interrupts, changes the mode, model and thinking, answers permissions, and archives through the daemon', async () => {
   const { adapter, driver } = await connectedAdapter()
 
