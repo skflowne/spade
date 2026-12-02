@@ -1,5 +1,6 @@
 import {
   CANVAS_ACTIVITY_LIMIT,
+  CANVAS_DISMISSED_RESOURCE_LIMIT,
   CONVERSATION_TEXT_SIZES,
   DOMAIN_RECORD_VERSION,
   type Actor,
@@ -291,7 +292,8 @@ export function parseCanvas(value: unknown, path = 'canvas'): Canvas {
     'edges',
     'workspaces',
     'viewport',
-    'activity'
+    'activity',
+    'dismissedResources'
   ])
   recordVersion(canvas.version, `${path}.version`)
   const projectId = nonEmptyString(canvas.projectId, `${path}.projectId`)
@@ -303,6 +305,11 @@ export function parseCanvas(value: unknown, path = 'canvas'): Canvas {
   if (canvas.viewport !== null) parseViewport(canvas.viewport, `${path}.viewport`)
   const activity = array(canvas.activity, `${path}.activity`)
   if (activity.length > CANVAS_ACTIVITY_LIMIT) fail(`${path}.activity`, `exceeds ${CANVAS_ACTIVITY_LIMIT} entries`)
+  const dismissed = array(canvas.dismissedResources, `${path}.dismissedResources`)
+  if (dismissed.length > CANVAS_DISMISSED_RESOURCE_LIMIT) {
+    fail(`${path}.dismissedResources`, `exceeds ${CANVAS_DISMISSED_RESOURCE_LIMIT} entries`)
+  }
+  dismissed.forEach((ref, index) => parseResourceRef(ref, `${path}.dismissedResources[${index}]`))
   activity.forEach((entry, index) => parseCanvasActivity(entry, `${path}.activity[${index}]`))
 
   const nodeIds = uniqueIds(nodes, `${path}.nodes`)

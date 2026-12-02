@@ -29,6 +29,8 @@ export type PaseoAgentSnapshot = {
   // Paseo lifecycle status, or `archived`.
   status: string
   archivedAt: string | null
+  // Paseo's background and internal agents, which its own agent lists leave out.
+  background: boolean
   cwd: string
   createdAt: string
   updatedAt: string
@@ -52,6 +54,7 @@ export function toAgentSnapshot(agent: PaseoAgent): PaseoAgentSnapshot {
       agent.effectiveThinkingOptionId !== undefined ? agent.effectiveThinkingOptionId : (agent.thinkingOptionId ?? null),
     status: agent.archivedAt ? ARCHIVED_AGENT_STATUS : agent.status,
     archivedAt: agent.archivedAt ?? null,
+    background: agent.background === true || agent.internal === true,
     cwd: agent.cwd,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,

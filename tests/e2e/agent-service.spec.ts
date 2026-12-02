@@ -151,6 +151,11 @@ class FakePaseo implements PaseoPort {
     return listed
   }
 
+  async listTopLevelAgents(): Promise<PaseoAgentSnapshot[]> {
+    this.require('listTopLevelAgents')
+    return [...this.agents.values()].filter((agent) => agent.parentAgentId === null && agent.archivedAt === null && !agent.background)
+  }
+
   async sendPrompt(agentId: string, text: string, images: readonly PromptImage[] = []): Promise<string> {
     this.require(`sendPrompt ${agentId}`)
     this.prompts.push(images.length > 0 ? { agentId, text, images } : { agentId, text })
@@ -230,6 +235,7 @@ function snapshot(id: string, overrides: Partial<PaseoAgentSnapshot> = {}): Pase
     thinkingOptionId: null,
     status: 'idle',
     archivedAt: null,
+    background: false,
     cwd: '/somewhere',
     createdAt: OLD,
     updatedAt: OLD,
@@ -1273,6 +1279,116 @@ test('removing or archiving agent nodes never touches Paseo, and a removed node 
     // SPADE wrote only into its own data directory.
     expect((await readdir(root)).sort()).toEqual(['data', 'project'])
     expect(await readdir(join(root, 'project'))).toEqual([])
+  })
+})
+
+function agentNodes(canvas: Canvas): CanvasNode[] {
+  return canvas.nodes.filter((node) => node.resourceRef?.provider === 'paseo' && node.resourceRef.kind === 'agent')
+}
+
+test('agents started outside SPADE in the project root get a node, at start and live, once, also across a restart', async () => {
+  await withFixture(async ({ project, projectDirectory, open }) => {
+    const paseo = new FakePaseo([
+      snapshot('outside-1', { cwd: projectDirectory, title: 'Fix the login', model: 'opus', mode: 'plan', thinkingOptionId: 'high' }),
+      snapshot('kid', { cwd: projectDirectory, parentAgentId: 'outside-1' }),
+      snapshot('elsewhere', { cwd: '/elsewhere' }),
+      snapshot('archived', { cwd: projectDirectory, archivedAt: OLD, status: 'archived' }),
+      snapshot('background', { cwd: projectDirectory, background: true })
+    ])
+    const session = await open(paseo)
+
+    const canvas = await canvasOf(session, project)
+    expect(agentNodes(canvas).map((node) => node.resourceRef!.id)).toEqual(['outside-1'])
+    const adopted = onlyNode(canvas, 'outside-1')
+    expect(adopted).toMatchObject({
+      title: 'Fix the login',
+      config: { provider: 'claude', model: 'opus', mode: 'plan', thinking: 'high', prompt: null },
+      workspaceId: canvas.workspaces[0].id
+    })
+    expect(canvas.workspaces).toMatchObject([{ cwd: projectDirectory, paseoWorkspaceId: 'paseo-workspace-1' }])
+    expect(parentEdgeOf(canvas, adopted.id)).toBeNull()
+    expect(canvas.activity.find((entry) => entry.nodeIds.includes(adopted.id))?.actor).toEqual({ kind: 'system' })
+    // Its Paseo child is listed on it, as for any shown agent.
+    expect(runtimeOf(session, project, adopted.id)).toMatchObject({ resourceState: 'live', agentId: 'outside-1' })
+    expect(runtimeOf(session, project, adopted.id)!.children.map((child) => child.agentId)).toEqual(['kid'])
+
+    // One started while SPADE runs appears live; repeated reports add nothing.
+    paseo.agents.set('outside-2', snapshot('outside-2', { cwd: projectDirectory, status: 'running' }))
+    paseo.updated('outside-2', true)
+    paseo.updated('outside-2')
+    paseo.updated('elsewhere')
+    await session.service.whenIdle()
+    paseo.updated('outside-2')
+    await session.service.whenIdle()
+    expect(agentNodes(await canvasOf(session, project)).map((node) => node.resourceRef!.id)).toEqual(['outside-1', 'outside-2'])
+    await session.stop()
+
+    const restarted = await open(new FakePaseo([...paseo.agents.values()]))
+    expect(agentNodes(await canvasOf(restarted, project)).map((node) => node.resourceRef!.id)).toEqual(['outside-1', 'outside-2'])
+  })
+})
+
+test('an adopted node the user removes stays removed across reconnects and restarts', async () => {
+  await withFixture(async ({ project, projectDirectory, open }) => {
+    const paseo = new FakePaseo([snapshot('outside-1', { cwd: projectDirectory })])
+    const session = await open(paseo)
+    const adopted = onlyNode(await canvasOf(session, project), 'outside-1')
+
+    await session.gateway.execute(project.id, { type: 'removeNode', nodeId: adopted.id }, user)
+    paseo.updated('outside-1')
+    paseo.drop()
+    paseo.connect()
+    await session.service.whenIdle()
+    expect(agentNodes(await canvasOf(session, project))).toEqual([])
+    expect(paseo.agents.get('outside-1')?.archivedAt).toBeNull()
+    await session.stop()
+
+    const restarted = await open(new FakePaseo([...paseo.agents.values()]))
+    expect(agentNodes(await canvasOf(restarted, project))).toEqual([])
+  })
+})
+
+test('an agent SPADE spawns is never adopted as a second node, however early Paseo reports it', async () => {
+  await withFixture(async ({ project, writeDelay, open }) => {
+    const paseo = new FakePaseo()
+    const session = await open(paseo)
+    // Reported, and listed by a sweep, while the spawn waits for Paseo; reported again while its node is written.
+    paseo.onSpawn = async (agent) => {
+      paseo.updated(agent.id, true)
+      paseo.drop()
+      paseo.connect()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      setTimeout(() => paseo.updated(agent.id), 5)
+    }
+    writeDelay.ms = 30
+    await spawnRoot(session, project)
+
+    const { nodeId: draftId } = await session.gateway.execute(
+      project.id,
+      { type: 'startTree', node: { entityType: 'agent', config: { provider: 'claude', model: null, mode: null, prompt: null } } },
+      user
+    )
+    await session.service.startDraft(draftId!, { text: 'Review the parser' }, user)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    writeDelay.ms = 0
+    await session.service.whenIdle()
+
+    const canvas = await canvasOf(session, project)
+    expect(agentNodes(canvas).map((node) => node.resourceRef!.id)).toEqual(['spawned-1', 'spawned-2'])
+    expect(onlyNode(canvas, 'spawned-2').id).toBe(draftId)
+  })
+})
+
+test('a project added later adopts the agents already running in its root', async () => {
+  await withFixture(async ({ root, open }) => {
+    const otherDirectory = join(root, 'other')
+    await mkdir(otherDirectory)
+    const paseo = new FakePaseo([snapshot('outside-1', { cwd: otherDirectory })])
+    const session = await open(paseo)
+
+    const { project: other } = await session.gateway.createProject(otherDirectory)
+    await session.service.whenIdle()
+    expect(agentNodes(await canvasOf(session, other)).map((node) => node.resourceRef!.id)).toEqual(['outside-1'])
   })
 })
 

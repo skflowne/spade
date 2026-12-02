@@ -4,6 +4,7 @@ import { applyCanvasCommand, type CanvasCommandContext } from '../../src/shared/
 import { CanvasCommandError, type CanvasCommand, type CanvasCommandErrorCode, type NodeSeed } from '../../src/shared/commands'
 import {
   CANVAS_ACTIVITY_LIMIT,
+  CANVAS_DISMISSED_RESOURCE_LIMIT,
   DOMAIN_RECORD_VERSION,
   createEmptyCanvas,
   type Actor,
@@ -266,6 +267,55 @@ test.describe('creation', () => {
       node: agentSeed({ resourceRef: { ...resourceRef, kind: 'provider-subagent' }, ifResourceAbsent: true })
     })
     expect(different.created).toBe(true)
+  })
+})
+
+test.describe('dismissed resources', () => {
+  const ref = (id: string) => ({ provider: 'paseo', kind: 'agent', id })
+  const adoption = (id: string): CanvasCommand => ({
+    type: 'startTree',
+    node: agentSeed({ resourceRef: ref(id), ifResourceAbsent: true })
+  })
+
+  test('removeNode and removeBranch record the resource of every removed node, without its revision', () => {
+    const session = new Session()
+    const root = session.root(agentSeed({ resourceRef: { ...ref('p-root'), revision: 'r1' } }))
+    const delegated = session.child(root, agentSeed({ resourceRef: ref('p-delegated') }), { origin: 'delegated' })
+    session.child(delegated, note())
+    session.run({ type: 'removeNode', nodeId: root })
+    expect(session.canvas.dismissedResources).toEqual([ref('p-root'), ref('p-delegated')])
+
+    const tree = session.root(agentSeed({ resourceRef: ref('p-tree') }))
+    session.child(tree, agentSeed({ resourceRef: ref('p-root') }))
+    session.child(tree, note())
+    session.run({ type: 'removeBranch', nodeId: tree })
+    // Each resource once, newest last.
+    expect(session.canvas.dismissedResources).toEqual([ref('p-delegated'), ref('p-tree'), ref('p-root')])
+  })
+
+  test("SPADE's own creation skips a dismissed resource; a user or agent creation brings it back", () => {
+    const session = new Session()
+    session.run({ type: 'removeNode', nodeId: session.root(agentSeed({ resourceRef: ref('p-1') })) })
+    session.run({ type: 'removeNode', nodeId: session.root(agentSeed({ resourceRef: ref('p-2') })) })
+    const before = session.canvas
+
+    expect(session.run(adoption('p-1'), { actor: system })).toEqual({ created: false })
+    expect(session.canvas).toBe(before)
+
+    expect(session.run(adoption('p-1'), { actor: user }).created).toBe(true)
+    expect(session.run(adoption('p-2'), { actor: agent }).created).toBe(true)
+    expect(session.canvas.dismissedResources).toEqual([])
+    expect(session.run(adoption('p-3'), { actor: system }).created).toBe(true)
+  })
+
+  test('keeps only the newest dismissed resources', () => {
+    const session = new Session()
+    for (let index = 0; index <= CANVAS_DISMISSED_RESOURCE_LIMIT; index += 1) {
+      session.run({ type: 'removeNode', nodeId: session.root(agentSeed({ resourceRef: ref(`p-${index}`) })) })
+    }
+    expect(session.canvas.dismissedResources).toHaveLength(CANVAS_DISMISSED_RESOURCE_LIMIT)
+    expect(session.canvas.dismissedResources[0]).toEqual(ref('p-1'))
+    expect(session.canvas.dismissedResources.at(-1)).toEqual(ref(`p-${CANVAS_DISMISSED_RESOURCE_LIMIT}`))
   })
 })
 

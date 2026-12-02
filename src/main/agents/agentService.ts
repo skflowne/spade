@@ -10,7 +10,7 @@ import type {
   WorkspaceGateway,
   WorkspaceGatewayEvent
 } from '../contracts'
-import { resolvePaseoUrl, type PaseoAdapterEvent, type PaseoAgentSnapshot } from '../paseo'
+import { resolvePaseoUrl, type PaseoAdapterEvent, type PaseoAgentSnapshot, type SpawnAgentInput } from '../paseo'
 import { buildAgentContext, formatAgentContext } from '../../shared/agentContext'
 import type {
   AgentProviderInfo,
@@ -103,10 +103,14 @@ type Pending = {
   discover: Set<string>
   // Agents whose provider-native sub-agent list should be read again.
   subagents: Set<string>
+  // Projects changed: read the canvases again, then adopt what already runs in each project's root.
+  projects: boolean
+  // Top-level agents Paseo just reported, by id, to adopt if they belong to a project's root.
+  adopt: Map<string, PaseoAgentSnapshot>
 }
 
 function emptyPending(): Pending {
-  return { sweep: false, fetch: new Set(), discover: new Set(), subagents: new Set() }
+  return { sweep: false, fetch: new Set(), discover: new Set(), subagents: new Set(), projects: false, adopt: new Map() }
 }
 
 export function createAgentService(options: AgentServiceOptions): SpadeAgentService {
@@ -117,7 +121,9 @@ export function createAgentService(options: AgentServiceOptions): SpadeAgentServ
 // shown on a canvas and, recursively, every agent Paseo reports as their child, and lets nodes render the
 // ones that are expanded. SPADE's records keep only the opaque identity (resourceRef) and a cached summary.
 //
-// Reconciliation never adds or removes a node. A Paseo child appears, collapsed, in its owner's runtime
+// Reconciliation never removes a node. It adds one only to adopt a top-level Paseo agent running in a
+// project's root that the project's canvas does not show, unless the user removed its node there
+// (`Canvas.dismissedResources`). A Paseo child appears, collapsed, in its owner's runtime
 // (`AgentRuntime.children`) until the user expands it into a delegated child node.
 class PaseoAgentService implements SpadeAgentService {
   readonly entityAdapter: MainEntityAdapter
@@ -163,6 +169,11 @@ class PaseoAgentService implements SpadeAgentService {
   private running = false
   // Draft nodes whose agent is being started.
   private readonly starting = new Set<string>()
+  // Spawns for a node still waiting for Paseo, whose agent Paseo may already report; adoption waits for them.
+  private spawning = 0
+  private readonly deferredAdoptions = new Map<string, PaseoAgentSnapshot>()
+  // Agents SPADE spawned for a node that is not written yet: never adopted, so the node is not doubled.
+  private readonly ownSpawns = new Set<string>()
 
   constructor(options: AgentServiceOptions) {
     this.gateway = options.gateway
@@ -205,6 +216,7 @@ class PaseoAgentService implements SpadeAgentService {
     for (const timer of this.timelineTimers.values()) clearTimeout(timer)
     this.timelineTimers.clear()
     this.pending = emptyPending()
+    this.deferredAdoptions.clear()
     // Nothing watched before the stop is assumed to survive it: the next start subscribes again.
     this.watchKey = null
     await this.paseo.stop()
@@ -271,18 +283,16 @@ class PaseoAgentService implements SpadeAgentService {
     const instructions = this.agentInstructions?.({ nodeId: input.nodeId, project }) ?? null
     const prompt = instructions ? `${config.prompt}\n\n${instructions}` : config.prompt
 
-    const snapshot = await callPaseo('spawn the agent', () =>
-      this.paseo.spawnAgent({
-        cwd: project.rootPath,
-        provider: config.provider,
-        prompt,
-        ...(config.model ? { model: config.model } : {}),
-        ...(mode ? { mode } : {}),
-        ...(config.thinking ? { thinking: config.thinking } : {}),
-        ...(input.title ? { title: input.title } : {}),
-        ...(input.actor.kind === 'agent' ? { parentAgentId: input.actor.agentId } : {})
-      })
-    )
+    const snapshot = await this.spawnForNode('spawn the agent', {
+      cwd: project.rootPath,
+      provider: config.provider,
+      prompt,
+      ...(config.model ? { model: config.model } : {}),
+      ...(mode ? { mode } : {}),
+      ...(config.thinking ? { thinking: config.thinking } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.actor.kind === 'agent' ? { parentAgentId: input.actor.agentId } : {})
+    })
     this.applySnapshot(snapshot)
 
     // The node must point at the agent even if this bookkeeping fails, so it never blocks the spawn.
@@ -325,18 +335,16 @@ class PaseoAgentService implements SpadeAgentService {
       const mode = this.modeFor(config)
       const instructions = this.agentInstructions?.({ nodeId, project }) ?? null
       const messageId = randomUUID()
-      const snapshot = await callPaseo('start the agent', () =>
-        this.paseo.spawnAgent({
-          cwd: project.rootPath,
-          provider: config.provider,
-          prompt: instructions ? `${message}\n\n${instructions}` : message,
-          ...(config.model ? { model: config.model } : {}),
-          ...(mode ? { mode } : {}),
-          ...(config.thinking ? { thinking: config.thinking } : {}),
-          images,
-          messageId
-        })
-      )
+      const snapshot = await this.spawnForNode('start the agent', {
+        cwd: project.rootPath,
+        provider: config.provider,
+        prompt: instructions ? `${message}\n\n${instructions}` : message,
+        ...(config.model ? { model: config.model } : {}),
+        ...(mode ? { mode } : {}),
+        ...(config.thinking ? { thinking: config.thinking } : {}),
+        images,
+        messageId
+      })
       this.applySnapshot(snapshot)
       const workspaceId =
         match.node.workspaceId === null
@@ -385,7 +393,32 @@ class PaseoAgentService implements SpadeAgentService {
     const ref = created.resourceRef
     const agentId = ref?.provider === 'paseo' && ref.kind === PASEO_AGENT_KIND ? ref.id : null
     if (agentId === null) return
-    await callPaseo('archive the agent', () => this.paseo.archiveAgent(agentId))
+    try {
+      await callPaseo('archive the agent', () => this.paseo.archiveAgent(agentId))
+    } finally {
+      // Archived, it is never adopted; still running, adoption gives it the node it lacks.
+      this.ownSpawns.delete(agentId)
+    }
+  }
+
+  // An agent SPADE starts for a node. Paseo may report it before this resolves and the node is written
+  // only after, so adoption waits for pending spawns and then skips the agent until its node exists.
+  private async spawnForNode(what: string, input: SpawnAgentInput): Promise<PaseoAgentSnapshot> {
+    this.spawning += 1
+    try {
+      const snapshot = await callPaseo(what, () => this.paseo.spawnAgent(input))
+      this.ownSpawns.add(snapshot.id)
+      return snapshot
+    } finally {
+      this.spawning -= 1
+      if (this.spawning === 0 && this.deferredAdoptions.size > 0) {
+        const deferred = [...this.deferredAdoptions.values()]
+        this.deferredAdoptions.clear()
+        this.request((pending) => {
+          for (const snapshot of deferred) pending.adopt.set(snapshot.id, snapshot)
+        })
+      }
+    }
   }
 
   async spawnChildAgent(
@@ -722,7 +755,7 @@ class PaseoAgentService implements SpadeAgentService {
     if (event.type === 'canvas-changed') {
       this.onCanvasChanged(event)
     } else if (event.type === 'projects-changed') {
-      void this.loadCanvases().catch((error: unknown) => console.error('The agent service could not load canvases', error))
+      this.request((pending) => (pending.projects = true))
     } else if (this.gateway.getSettings().paseoUrl !== this.urlSetting) {
       // Saving the daemon URL refreshes the connection, as the refresh control does.
       const refresh: Promise<void> = this.refreshConnection()
@@ -779,7 +812,10 @@ class PaseoAgentService implements SpadeAgentService {
         return
       case 'agent-updated': {
         const parentAgentId = event.agent.parentAgentId
-        if (!this.follows(event.agentId) && !(parentAgentId !== null && this.follows(parentAgentId))) return
+        if (!this.follows(event.agentId) && !(parentAgentId !== null && this.follows(parentAgentId))) {
+          if (this.adoptable(event.agent)) this.request((pending) => pending.adopt.set(event.agentId, event.agent))
+          return
+        }
         const previous = this.snapshots.get(event.agentId)
         this.applySnapshot(event.agent)
         // Provider sub-agents start and finish within a parent's turn.
@@ -849,6 +885,8 @@ class PaseoAgentService implements SpadeAgentService {
       pending.fetch.size > 0 ||
       pending.discover.size > 0 ||
       pending.subagents.size > 0 ||
+      pending.projects ||
+      pending.adopt.size > 0 ||
       this.presentationDirty.size > 0
     )
   }
@@ -876,12 +914,16 @@ class PaseoAgentService implements SpadeAgentService {
     this.pending = emptyPending()
     const connected = this.paseo.connection().state === 'connected'
     try {
+      // A sweep reads the canvases itself.
+      if (work.projects && !(connected && work.sweep)) await this.loadCanvases()
       if (connected && work.sweep) {
         await this.sweep()
       } else if (connected) {
         await this.forEachLimited([...work.fetch], (agentId) => this.refreshAgent(agentId))
         await this.forEachLimited([...work.subagents], (agentId) => this.refreshSubagents(agentId))
         if (work.discover.size > 0) await this.discoverChildren([...work.discover])
+        if (work.projects) await this.adoptAgents(await this.paseo.listTopLevelAgents())
+        else if (work.adopt.size > 0) await this.adoptAgents([...work.adopt.values()])
       }
       // Work dropped while disconnected is covered by the sweep the next connection runs.
     } catch (error) {
@@ -902,6 +944,76 @@ class PaseoAgentService implements SpadeAgentService {
     const live = agentIds.filter((agentId) => this.states.get(agentId) === 'live')
     await this.forEachLimited(live, (agentId) => this.refreshSubagents(agentId))
     await this.discoverChildren(live.filter((agentId) => this.hasAgentNode(agentId)))
+    await this.adoptAgents(await this.paseo.listTopLevelAgents())
+  }
+
+  // A top-level, active, foreground agent in some project's root that SPADE did not just spawn for a node.
+  private adoptable(snapshot: PaseoAgentSnapshot): boolean {
+    return (
+      snapshot.parentAgentId === null &&
+      snapshot.archivedAt === null &&
+      !snapshot.background &&
+      !this.ownSpawns.has(snapshot.id) &&
+      this.gateway.listProjects().some((project) => isSamePath(snapshot.cwd, project.rootPath))
+    )
+  }
+
+  // Gives each adoptable agent a node, as a new tree, on every project canvas of its root that does not show it,
+  // unless the user removed its node there.
+  private async adoptAgents(candidates: PaseoAgentSnapshot[]): Promise<void> {
+    for (const [index, snapshot] of candidates.entries()) {
+      if (!this.running) return
+      if (this.spawning > 0) {
+        for (const later of candidates.slice(index)) this.deferredAdoptions.set(later.id, later)
+        return
+      }
+      if (!this.adoptable(snapshot)) continue
+      for (const project of this.gateway.listProjects()) {
+        const canvas = this.canvases.get(project.id)
+        if (!canvas || !isSamePath(snapshot.cwd, project.rootPath) || this.agentNodeOn(snapshot.id, project.id)) continue
+        const ref = agentResourceRef(snapshot.id)
+        if (canvas.dismissedResources.some((entry) => entry.provider === ref.provider && entry.kind === ref.kind && entry.id === ref.id)) {
+          continue
+        }
+        try {
+          await this.adoptInto(project, snapshot)
+        } catch (error) {
+          throwIfDisconnected(this.paseo, error)
+          console.error(`SPADE could not show agent ${snapshot.id} on its project's canvas`, error)
+        }
+      }
+    }
+  }
+
+  private async adoptInto(project: Project, snapshot: PaseoAgentSnapshot): Promise<void> {
+    // As for a spawn, failing to record the workspace never keeps the agent off the canvas.
+    const workspaceId = await this.ensureRootWorkspace(project, snapshot.workspaceId).catch((error: unknown) => {
+      console.error('SPADE could not record the project workspace', error)
+      return null
+    })
+    const title = paseoTitle(snapshot.title)
+    // The reducer skips a resource dismissed meanwhile, and one that got a node meanwhile.
+    await this.gateway.execute(
+      project.id,
+      {
+        type: 'startTree',
+        node: {
+          entityType: AGENT_ENTITY,
+          config: {
+            provider: snapshot.provider,
+            model: snapshot.model,
+            mode: snapshot.mode,
+            thinking: snapshot.thinkingOptionId,
+            prompt: null
+          },
+          ...(title ? { title } : {}),
+          workspaceId,
+          resourceRef: agentResourceRef(snapshot.id),
+          ifResourceAbsent: true
+        }
+      },
+      SYSTEM
+    )
   }
 
   private async refreshAgent(agentId: string): Promise<void> {
@@ -1056,6 +1168,7 @@ class PaseoAgentService implements SpadeAgentService {
     }
     this.nodes = nodes
     this.nodesByAgent = byAgent
+    for (const agentId of [...this.ownSpawns]) if (byAgent.has(agentId)) this.ownSpawns.delete(agentId)
   }
 
   // Runtimes
