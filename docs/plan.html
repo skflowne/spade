@@ -823,6 +823,7 @@ const defaultConversationExpansion = {
 <li>Avoid keeping every browser/editor/terminal active on a large canvas.</li>
 <li>Test 100 mixed nodes and a smaller number of simultaneously active heavy nodes.</li>
 <li>As built: canvas pushes are structurally shared in the renderer store, so nodes whose records did not change do not re-render, and a live page applies a new zoom only once the canvas zoom settles.</li>
+<li>As built: moving anything on the canvas makes the browser repaint everything rendered, so rendering follows the screen rather than the canvas. A node body away from the screen skips rendering (<code>content-visibility: auto</code>), a conversation renders only the rows within one visible height of what it shows (the others keep their size), and a node being dragged does not re-render. <code>tests/e2e/canvas-performance.spec.ts</code> checks that dragging over 25 agent nodes costs about the same whether their conversations are one turn or thirty.</li>
 </ul>
 <h2 id="13-paseo-integration-boundary">13. Paseo integration boundary</h2>
 <p>Paseo's current architecture is a good technical fit:</p>
