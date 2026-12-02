@@ -29,8 +29,12 @@ export const MIN_RESIZE_SIZE = { width: 240, height: 140 }
 
 // The generic node wrapper (plan §6, container-owned behavior) around every entity body. Memoized: React Flow
 // re-renders its node wrappers whenever the canvas's handlers or other nodes change; this node and its body
-// re-render only when its own props do (the store keeps an unchanged record identical across pushes).
-export const EntityNode = memo(EntityNodeView)
+// re-render only when the props it reads do (the store keeps an unchanged record identical across pushes).
+// React Flow also passes the position, which changes on every frame of a drag and is not read here.
+export const EntityNode = memo(
+  EntityNodeView,
+  (previous, next) => previous.id === next.id && previous.data === next.data && previous.selected === next.selected
+)
 
 function EntityNodeView({ id, data, selected }: NodeProps<EntityFlowNode>): React.JSX.Element {
   const { record, view } = data

@@ -21,6 +21,35 @@ type ConversationViewProps = {
 
 // Distance from the bottom within which the view counts as "at the bottom" and follows new content.
 const STICK_THRESHOLD = 32
+// Rows within this many visible heights above or below the visible area render; the rest skip rendering.
+const RENDERED_MARGIN = 1
+
+// Moving anything on the canvas repaints every row a visible conversation renders, scrolled out of view or not,
+// so rows far from the visible area skip rendering (`content-visibility: hidden`) at the size they last had:
+// the scroll geometry stays put and the cost follows what is near the view, not the conversation's length.
+// Runs from the scroll handler, before the frame paints, so a row is rendered by the time it scrolls into view.
+function cullRows(scroller: HTMLElement, content: HTMLElement): void {
+  const height = scroller.offsetHeight
+  if (height === 0) return
+  const view = scroller.getBoundingClientRect()
+  // Screen pixels per layout pixel: the canvas zoom.
+  const scale = view.height / height
+  const margin = scroller.clientHeight * RENDERED_MARGIN
+  const changes: Array<{ row: HTMLElement; size: string | null }> = []
+  // Every read before any write: a write between reads would force a layout per row.
+  for (const row of content.children) {
+    if (!(row instanceof HTMLElement)) continue
+    const box = row.getBoundingClientRect()
+    const near = (box.bottom - view.top) / scale > -margin && (box.top - view.top) / scale < scroller.clientHeight + margin
+    const culled = row.style.contentVisibility === 'hidden'
+    if (near && culled) changes.push({ row, size: null })
+    else if (!near && !culled) changes.push({ row, size: `${row.offsetWidth}px ${row.offsetHeight}px` })
+  }
+  for (const { row, size } of changes) {
+    row.style.containIntrinsicSize = size ?? ''
+    row.style.contentVisibility = size === null ? '' : 'hidden'
+  }
+}
 
 // The scrolling item list. It follows new content while the user is at the bottom and never moves when
 // they scrolled up, where a button leads back to the newest message; loading older items keeps the visible
@@ -68,6 +97,7 @@ export function ConversationView({
     } else if (remembered) {
       element.scrollTop = remembered.top
     }
+    if (content.current) cullRows(element, content.current)
   }, [items])
 
   // Read while the element is still in the document, before the body unmounts.
@@ -90,6 +120,7 @@ export function ConversationView({
         stuck.current = true
         setLeftAt(null)
       }
+      cullRows(element, inner)
     })
     observer.observe(inner)
     // The visible area shrinks too, e.g. when a permission request appears above the composer.
@@ -124,6 +155,7 @@ export function ConversationView({
         data-testid="agent-conversation"
         onScroll={(event) => {
           const element = event.currentTarget
+          if (content.current) cullRows(element, content.current)
           if (stuck.current && element.scrollTop >= followedTo.current - 1) return
           stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight <= STICK_THRESHOLD
           remembered.scroll = { top: element.scrollTop, atBottom: stuck.current }

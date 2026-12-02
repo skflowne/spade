@@ -1033,11 +1033,13 @@ legend {
   z-index: 1500 !important;
 }
 
+/* A body away from the screen skips rendering: moving anything on the canvas otherwise repaints every body. */
 .spade-node__body {
   position: relative;
   flex: 1;
   min-height: 0;
   cursor: pointer;
+  content-visibility: auto;
 }
 
 .spade-node__body.nodrag {
