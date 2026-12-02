@@ -884,6 +884,56 @@ test('without a reachable agent the conversation explains why and keeps what it 
   }
 })
 
+test('a running sub-agent keeps the task running: header, agents toggle, conversation, glow, and sidebar say so', async () => {
+  const session = await launchScripted()
+  const { page, app } = session
+  try {
+    const nodeId = await seedAgent(session)
+    const subagent = (status: string) => ({
+      id: 'sub-1',
+      parentSubagentId: null,
+      title: 'Explore',
+      description: 'Explore the parser',
+      status,
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const node = canvasNode(page, 'Agent')
+    const project = page.getByTestId('project-item')
+    const glow = page.getByTestId('node-working-glow')
+    await showAgent(session, nodeId, [items.assistant('a1', 'Started a background explorer.')], {
+      providerSubagents: [subagent('running')]
+    })
+
+    const status = node.getByTestId('agent-status')
+    await expect(status).toContainText('sub-agents running')
+    await expect(status.getByRole('button', { name: /Agents/ })).toContainText('1 running')
+    await expect(nodeBody(page, 'Agent').getByTestId('agent-waiting')).toHaveText('1 sub-agent still running')
+    await expect(glow).toBeVisible()
+    await expect(project.getByRole('status')).toHaveAccessibleName('1 running agent')
+    // The glow rings the node from outside its box, collapsed or not.
+    const [ring, box] = await Promise.all([glow.boundingBox(), node.boundingBox()])
+    expect(ring!.width).toBeGreaterThan(box!.width)
+    await execute(page, { type: 'collapseNode', nodeId })
+    await expect(glow).toBeVisible()
+    await execute(page, { type: 'expandNode', nodeId })
+
+    // The agent and its sub-agent run: two running agents, one task.
+    await pushRuntime(app, runtimeFor(session.projectId, nodeId, { activity: 'running', status: 'running', providerSubagents: [subagent('running')] }))
+    await expect(status).toContainText('running')
+    await expect(status).not.toContainText('sub-agents running')
+    await expect(project.getByRole('status')).toHaveAccessibleName('2 running agents')
+    await expect(glow).toBeVisible()
+
+    await pushRuntime(app, runtimeFor(session.projectId, nodeId, { providerSubagents: [subagent('completed')] }))
+    await expect(status).toContainText('idle')
+    await expect(glow).toHaveCount(0)
+    await expect(nodeBody(page, 'Agent').getByTestId('agent-waiting')).toHaveCount(0)
+    await expect(project.getByRole('status')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('permissions, prompts with shared context, interrupting, and provider sub-agents go through the bridge', async () => {
   const session = await launchScripted()
   const { page, app } = session
@@ -970,7 +1020,8 @@ test('permissions, prompts with shared context, interrupting, and provider sub-a
 
     await activate(page, 'Agent')
     // Sub-agents are listed in the node's agents pane, not in its conversation.
-    await canvasNode(page, 'Agent').getByRole('button', { name: /^Agents\s*1$/ }).click()
+    // The toggle says how many of the agents it lists run.
+    await canvasNode(page, 'Agent').getByRole('button', { name: /^Agents\s*1\s*· 1 running$/ }).click()
     const entry = agentsPane(page, 'Agent').getByRole('region', { name: 'Provider sub-agents' }).getByRole('listitem', { name: 'Sub-agent Explore' })
     await expect(entry).toContainText('Explore the parser')
     await entry.getByRole('button', { name: 'Open as node' }).click()
@@ -1083,9 +1134,10 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     const lead = (children: ChildAgentInfo[]): Partial<AgentRuntime> => ({ mode: 'default', children })
     await showAgent(session, nodeId, [], lead([{ ...worker, children: [helper] }, reviewer]))
 
-    // What waits on the user among collapsed children shows on the owner's header, collapsed or not.
+    // What waits on the user among collapsed children shows on the owner's header, collapsed or not. The
+    // owner is idle, but a collapsed child still runs: its task is not done.
     const status = canvasNode(page, 'Lead').getByTestId('agent-status')
-    await expect(status).toContainText('idle')
+    await expect(status).toContainText('sub-agents running')
     await expect(status).toContainText('1 child request')
     await expect(status).toContainText('1 child error')
     await expect(canvasNode(page, 'Lead')).toHaveClass(/spade-node--attention/)
@@ -1103,8 +1155,10 @@ test('an owner lists its Paseo children: what waits on the user surfaces, and ea
     const nodeBox = (await canvasNode(page, 'Lead').boundingBox())!
     const bodyBox = (await body.boundingBox())!
     expect(bodyBox.width).toBeGreaterThan(nodeBox.width - 4)
-    const toggle = canvasNode(page, 'Lead').getByRole('button', { name: /^Agents\s*2$/ })
+    // The reviewer still runs, so the toggle also says so.
+    const toggle = canvasNode(page, 'Lead').getByRole('button', { name: /^Agents\s*2(\s|$)/ })
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(toggle).toHaveClass(/agents-toggle--running/)
     // Something waits on the user: the closed pane's toggle says so.
     await expect(toggle).toHaveClass(/agents-toggle--attention/)
     const sizeBefore = (await readCanvas(page)).nodes.find((node) => node.id === nodeId)!.size

@@ -14,8 +14,9 @@ export type EntityDetail = 'full' | 'preview'
 
 export type NodeStatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 
-// A short badge in the node header. The label is always visible text; tone only reinforces it.
-export type NodeStatus = { label: string; tone: NodeStatusTone; description?: string }
+// A short badge in the node header. The label is always visible text; tone only reinforces it. `running`
+// adds the running mark.
+export type NodeStatus = { label: string; tone: NodeStatusTone; description?: string; running?: boolean }
 
 export type SpawnRequest = {
   seed: NodeSeed
@@ -61,6 +62,8 @@ export type EntityStatusProps<Config = unknown> = {
   project: Project
   // Marks the whole node as waiting for the user, visibly even while collapsed.
   setAttention(attention: boolean): void
+  // Marks the whole node as working (the running glow), visibly even while collapsed.
+  setWorking(working: boolean): void
   // The entity's side drawer (EntityRendererDefinition.Drawer), opened and closed from the header.
   drawerOpen: boolean
   setDrawerOpen(open: boolean): void

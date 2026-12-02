@@ -2,20 +2,21 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { AgentConfig } from '@shared/builtinEntities'
 import { useCanvasActions } from '../../canvas/CanvasContext'
 import { useAgentRuntime, useFinishedAgents, useSpadeStore } from '../../store/hooks'
-import { StatusBadge } from '../../ui/StatusBadge'
+import { RunningMark, StatusBadge } from '../../ui/StatusBadge'
 import type { EntityStatusProps } from '../types'
 import { childAttention, needsUser } from './children'
 import { forgetConversationState, noteTimelineChanged } from './conversationState'
 import { agentNodeHandles } from './nodeHandles'
 import { agentStatusOf } from './status'
+import { agentWork, delegatedRunning, isWorking } from './work'
 
 const DRAFT_STATUS = { label: 'Draft', tone: 'neutral', description: 'Not started yet: its first message starts it in Paseo.' } as const
 
 // The header badge, shown even while the node is collapsed, so an agent waiting for a permission is
-// visible from anywhere on the canvas, and so is anything its collapsed Paseo children wait on. It also toggles
-// the agents pane. Mounted for as long as the node is on the canvas, it looks after the node's remembered
+// visible from anywhere on the canvas, and so is anything its collapsed Paseo children wait on. It marks the
+// node working while the agent or any agent it lists runs, and toggles the agents pane. Mounted for as long as the node is on the canvas, it looks after the node's remembered
 // conversation state.
-export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: EntityStatusProps<AgentConfig>): React.JSX.Element | null {
+export function AgentStatus({ node, setAttention, setWorking, drawerOpen, setDrawerOpen }: EntityStatusProps<AgentConfig>): React.JSX.Element | null {
   const runtime = useAgentRuntime(node.id)
   const store = useSpadeStore()
   const actions = useCanvasActions()
@@ -25,6 +26,8 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
   const attention =
     runtime !== null && (runtime.pendingPermissions.length > 0 || runtime.activity === 'attention' || needsUser(fromChildren))
   const resourceState = runtime?.resourceState ?? null
+  const work = useMemo(() => agentWork(runtime), [runtime])
+  const working = isWorking(work)
 
   // Reconnecting to Paseo may change the conversation without a change event reaching an unmounted body.
   const previousState = useRef(resourceState)
@@ -51,6 +54,11 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
   }, [attention, setAttention])
   useEffect(() => () => setAttention(false), [setAttention])
 
+  useEffect(() => {
+    setWorking(working)
+  }, [working, setWorking])
+  useEffect(() => () => setWorking(false), [setWorking])
+
   if (node.resourceRef === null) {
     return (
       <span className="agent-status" data-testid="agent-status">
@@ -59,7 +67,8 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
     )
   }
   if (!runtime) return null
-  const status = agentStatusOf(runtime)
+  const delegated = delegatedRunning(work)
+  const status = agentStatusOf(runtime, delegated)
   const permissions = runtime.pendingPermissions.length
   const agentCount = runtime.children.length + runtime.providerSubagents.length
   const openPane = (): void => setDrawerOpen(true)
@@ -89,12 +98,20 @@ export function AgentStatus({ node, setAttention, drawerOpen, setDrawerOpen }: E
       {agentCount > 0 ? (
         <button
           type="button"
-          className={`agents-toggle nodrag${needsUser(fromChildren) ? ' agents-toggle--attention' : ''}`}
+          className={[
+            'agents-toggle nodrag',
+            delegated > 0 ? 'agents-toggle--running' : '',
+            needsUser(fromChildren) ? 'agents-toggle--attention' : ''
+          ]
+            .filter(Boolean)
+            .join(' ')}
           aria-expanded={drawerOpen}
-          title={drawerOpen ? 'Close the agents pane' : 'Open the agents pane'}
+          title={`${drawerOpen ? 'Close' : 'Open'} the agents pane${delegated > 0 ? ` (${delegated} running)` : ''}`}
           onClick={() => setDrawerOpen(!drawerOpen)}
         >
+          {delegated > 0 ? <RunningMark /> : null}
           Agents <span className="agents-toggle__count">{agentCount}</span>
+          {delegated > 0 ? <span className="agents-toggle__running">· {delegated} running</span> : null}
         </button>
       ) : null}
     </span>

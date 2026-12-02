@@ -23,6 +23,7 @@ import { PROMPT_IMAGE_BYTE_LIMIT, PROMPT_IMAGE_COUNT_LIMIT } from '../../src/sha
 import { mergeNewestPage, mergeOlderPage, type TimelineState } from '../../src/renderer/src/entities/agent/timeline'
 import type { AgentProviderInfo, AgentRuntime, AgentTurn, ChildAgentInfo } from '../../src/shared/agents'
 import { childAttention, collapsedDescendants, runTransitions } from '../../src/renderer/src/entities/agent/children'
+import { agentWork, delegatedRunning, isWorking, runningAgentIds } from '../../src/renderer/src/entities/agent/work'
 import { choiceLabel, choicesFor, currentModel, thinkingChoices } from '../../src/renderer/src/entities/agent/settingChoices'
 import { ProviderCatalog } from '../../src/renderer/src/entities/agent/providerCatalog'
 import { autoCompactThreshold, contextUsage, ringTone, usageDetails } from '../../src/renderer/src/entities/agent/contextUsage'
@@ -507,7 +508,7 @@ test.describe('agent status', () => {
   })
 
   test('the header shows the activity with provider, model, and mode as detail', () => {
-    expect(agentStatusOf(runtime())).toEqual({ label: 'running', tone: 'info', description: 'claude · opus · plan · running' })
+    expect(agentStatusOf(runtime())).toEqual({ label: 'running', tone: 'info', running: true, description: 'claude · opus · plan · running' })
     expect(agentStatusOf(runtime({ activity: 'idle', status: 'idle' }))).toMatchObject({ label: 'idle', tone: 'success' })
     expect(agentStatusOf(runtime({ activity: 'error', lastError: 'boom' }))).toMatchObject({ label: 'error', tone: 'danger' })
     expect(agentStatusOf(runtime({ activity: 'closed' }))).toMatchObject({ label: 'closed', tone: 'neutral' })
@@ -519,6 +520,58 @@ test.describe('agent status', () => {
     expect(agentStatusOf(runtime({ activity: 'attention' }))).toMatchObject({ label: 'needs attention', tone: 'warning' })
     expect(agentStatusOf(runtime({ resourceState: 'stale' }))).toMatchObject({ label: 'stale', tone: 'neutral' })
     expect(agentStatusOf(runtime({ resourceState: 'missing' }))).toMatchObject({ label: 'missing', tone: 'danger' })
+  })
+
+  test('an idle agent whose sub-agents run reads as such; its own run and attention outrank them', () => {
+    expect(agentStatusOf(runtime({ activity: 'idle', status: 'idle' }), 2)).toEqual({
+      label: 'sub-agents running',
+      tone: 'info',
+      running: true,
+      description: 'claude · opus · plan · idle · 2 sub-agents running'
+    })
+    expect(agentStatusOf(runtime(), 1)).toMatchObject({ label: 'running', running: true })
+    const request = { id: 'r', kind: 'tool', name: 'Bash', title: null, description: null, detail: null }
+    expect(agentStatusOf(runtime({ activity: 'idle', pendingPermissions: [request] }), 1)).toMatchObject({ label: 'needs attention' })
+    expect(agentStatusOf(runtime({ activity: 'idle', status: 'idle' }), 0)).toMatchObject({ label: 'idle', tone: 'success' })
+  })
+
+  test('work in progress: the agent, its running sub-agents, and its running collapsed descendants', () => {
+    const subagent = (id: string, status: string) => ({ id, parentSubagentId: null, title: null, description: null, status, updatedAt: at })
+    const child = (agentId: string, activity: AgentRuntime['activity'], overrides: Partial<ChildAgentInfo> = {}): ChildAgentInfo => ({
+      agentId,
+      title: null,
+      provider: 'claude',
+      model: null,
+      mode: null,
+      status: activity,
+      activity,
+      resourceState: 'live',
+      pendingPermissions: [],
+      lastError: null,
+      updatedAt: at,
+      nodeId: null,
+      children: [],
+      ...overrides
+    })
+    const idle = runtime({
+      activity: 'idle',
+      status: 'idle',
+      providerSubagents: [subagent('s1', 'running'), subagent('s2', 'completed')],
+      children: [
+        child('c1', 'idle', { children: [child('g1', 'starting')] }),
+        child('c2', 'running', { nodeId: 'expanded' })
+      ]
+    })
+    const work = agentWork(idle)
+    // An expanded child is left out: its own node shows its work.
+    expect(work).toEqual({ self: false, subagents: ['s1'], children: ['g1'] })
+    expect(delegatedRunning(work)).toBe(2)
+    expect(isWorking(work)).toBe(true)
+    expect(runningAgentIds(runtime({ providerSubagents: [subagent('s1', 'running')] }))).toEqual(['a', 's1'])
+    expect(isWorking(agentWork(runtime({ activity: 'idle', status: 'idle' })))).toBe(false)
+    // Last known values of an unreachable agent do not say it still runs.
+    expect(isWorking(agentWork(runtime({ resourceState: 'stale' })))).toBe(false)
+    expect(isWorking(agentWork(null))).toBe(false)
   })
 
   test('the preview excerpt is the last assistant message, flattened and clipped', () => {

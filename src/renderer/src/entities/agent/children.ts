@@ -38,6 +38,10 @@ export function needsUser(attention: ChildAttention): boolean {
 const RUNNING = new Set(['running', 'starting'])
 const STOPPED = new Set(['idle', 'closed'])
 
+export function isRunning(activity: string): boolean {
+  return RUNNING.has(activity)
+}
+
 // Collapsed agents that stopped running between two listings of an owner's children (`finished`), and those
 // that run again (`resumed`). An error is its own signal and is not a finished run.
 export function runTransitions(

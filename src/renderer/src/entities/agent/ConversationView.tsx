@@ -4,6 +4,7 @@ import { ConversationItemView, TurnFooter } from './ConversationItems'
 import { conversationRows } from './conversationRows'
 import { conversationState } from './conversationState'
 import { icons } from '../../ui/icons'
+import { RunningMark } from '../../ui/StatusBadge'
 
 type ConversationViewProps = {
   nodeId: string
@@ -12,6 +13,8 @@ type ConversationViewProps = {
   turns: Readonly<Record<string, AgentTurn>>
   // The agent is working, so its newest turn may not be finished.
   running: boolean
+  // The agent's sub-agents that still run; its task is not done even while it is idle.
+  delegatedRunning: number
   hasOlder: boolean
   loadingOlder: boolean
   onLoadOlder(): Promise<'prepended' | 'unchanged'>
@@ -59,6 +62,7 @@ export function ConversationView({
   items,
   turns,
   running,
+  delegatedRunning,
   hasOlder,
   loadingOlder,
   onLoadOlder,
@@ -191,6 +195,11 @@ export function ConversationView({
               <span />
               <span />
             </div>
+          ) : delegatedRunning > 0 && items.length > 0 ? (
+            <p className="agent-waiting" data-testid="agent-waiting">
+              <RunningMark />
+              {delegatedRunning} {delegatedRunning === 1 ? 'sub-agent' : 'sub-agents'} still running
+            </p>
           ) : null}
         </div>
       </div>

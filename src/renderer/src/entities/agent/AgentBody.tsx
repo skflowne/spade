@@ -20,6 +20,7 @@ import { openSubagentNode } from './Subagents'
 import { imageDataUrl, withSentImages, type DraftImage } from './promptImages'
 import { createAnswerSubmitter } from './submission'
 import { useTimeline } from './useTimeline'
+import { agentWork, delegatedRunning } from './work'
 
 const PREVIEW_PAGE_LIMIT = 12
 const PREVIEW_EXCERPT_LIMIT = 280
@@ -43,7 +44,7 @@ function AgentPreview({ node }: EntityBodyProps<AgentConfig>): React.JSX.Element
         {isDraftAgent(node)
           ? 'Draft: its first message starts it.'
           : runtime
-            ? agentStatusOf(runtime).description
+            ? agentStatusOf(runtime, delegatedRunning(agentWork(runtime))).description
             : (node.cachedPresentation?.summary ?? 'No status yet')}
       </p>
       <p className="agent-preview__excerpt">{excerpt ?? 'No answer yet.'}</p>
@@ -147,6 +148,7 @@ function AgentConversation({ node, config, project, host, active }: EntityBodyPr
   }
 
   const running = runtime?.activity === 'running' || runtime?.activity === 'starting'
+  const delegated = delegatedRunning(agentWork(runtime))
   const timelineItems = timeline.state?.items
   const items = useMemo(() => withSentImages(timelineItems ?? [], sentImages), [timelineItems, sentImages])
   // Provider-native sub-agents have no model or mode to change in Paseo.
@@ -177,6 +179,7 @@ function AgentConversation({ node, config, project, host, active }: EntityBodyPr
                 items={items}
                 turns={timeline.state?.turns ?? NO_TURNS}
                 running={running}
+                delegatedRunning={delegated}
                 hasOlder={timeline.state?.olderCursor != null}
                 loadingOlder={timeline.loadingOlder}
                 onLoadOlder={timeline.loadOlder}
