@@ -167,6 +167,27 @@ test('renders every conversation item kind', async () => {
   }
 })
 
+test('an active conversation lets the user select and copy its text, their own prompts included', async () => {
+  const session = await launchScripted()
+  const { page } = session
+  try {
+    const nodeId = await seedAgent(session)
+    await showAgent(session, nodeId, [items.user('u1', 'Please look at the parser'), items.assistant('a1', 'The parser is fine.')])
+    await activate(page, 'Agent')
+    const log = conversation(page, 'Agent')
+    const selection = (): Promise<string> => page.evaluate(() => window.getSelection()?.toString().trim() ?? '')
+
+    await log.getByRole('article', { name: 'Your message' }).getByText('Please look at the parser').click({ clickCount: 3 })
+    expect(await selection()).toBe('Please look at the parser')
+    await log.getByRole('article', { name: 'Agent message' }).getByText('The parser is fine.').click({ clickCount: 3 })
+    expect(await selection()).toBe('The parser is fine.')
+    // The node's chrome stays out of a selection.
+    await expect(nodeHeader(page, 'Agent')).toHaveCSS('user-select', 'none')
+  } finally {
+    await session.app.close()
+  }
+})
+
 test('collapsed tool calls say what they did and how large their output is; a finished turn ends with its totals', async () => {
   const session = await launchScripted()
   const { page } = session
